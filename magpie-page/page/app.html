@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!--SHIELD_META_TOKEN-->
+  <title>脱敏盾牌 · Prompt Shield</title>
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="./icon.svg" alt="Prompt Shield">
+        <div>
+          <h1 class="brand-title">脱敏盾牌 <span class="brand-sub">Prompt Shield</span></h1>
+          <p class="brand-desc">本地语义预脱敏 · 离线静态兜底 · 密码本与规则控制台</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="mode-pill" class="pill pill-neutral">探测中…</span>
+        <button id="btn-refresh-all" class="btn btn-secondary" type="button">刷新状态</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="控制台功能区">
+      <button class="tab is-active" data-tab="overview" role="tab" aria-selected="true" type="button">节点总览</button>
+      <button class="tab" data-tab="sandbox" role="tab" aria-selected="false" type="button">在线沙盒试跑</button>
+      <button class="tab" data-tab="vault" role="tab" aria-selected="false" type="button">密码本词条</button>
+      <button class="tab" data-tab="rules" role="tab" aria-selected="false" type="button">静态兜底规则</button>
+    </nav>
+
+    <main class="content">
+      <section id="panel-overview" class="panel is-active" role="tabpanel">
+        <div class="card-grid">
+          <article class="card">
+            <div class="card-head">
+              <span class="card-label">Windows 主节点</span>
+              <span id="win-badge" class="pill pill-neutral">探测中</span>
+            </div>
+            <div id="win-model" class="metric-main">—</div>
+            <div id="win-meta" class="metric-sub">等待探测…</div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <span class="card-label">Mac 本地备援</span>
+              <span id="mac-badge" class="pill pill-neutral">探测中</span>
+            </div>
+            <div id="mac-model" class="metric-main">—</div>
+            <div id="mac-meta" class="metric-sub">等待探测…</div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <span class="card-label">本地密码本 Vault</span>
+              <span id="vault-epoch-badge" class="pill pill-neutral">epoch —</span>
+            </div>
+            <div id="vault-count" class="metric-main">0 条</div>
+            <div id="vault-meta" class="metric-sub">与 Antigravity / Magpie 实时共享</div>
+          </article>
+        </div>
+
+        <article class="card section-card">
+          <div class="section-head">
+            <div>
+              <h2>当前 Magpie Provider 生效开关（只读）</h2>
+              <p class="hint">如需调整开关，请前往 Magpie 左侧 <strong>Providers → Prompt Shield</strong> 卡片直接切换。</p>
+            </div>
+            <span id="agy-badge" class="pill pill-neutral">Antigravity 插件检查中</span>
+          </div>
+          <div class="switch-grid" id="provider-switches"></div>
+        </article>
+      </section>
+
+      <section id="panel-sandbox" class="panel" role="tabpanel">
+        <article class="card section-card">
+          <div class="section-head">
+            <div>
+              <h2>在线脱敏与还原沙盒</h2>
+              <p class="hint">默认使用独立临时隔离副本试跑并在结束后自动销毁，<strong>绝不写入正式密码本</strong>。</p>
+            </div>
+            <span class="pill pill-ok">隔离模式 · 零污染</span>
+          </div>
+
+          <label class="field-label" for="sandbox-input">测试文本 / 目录名 / 提示词</label>
+          <textarea id="sandbox-input" class="code-input" rows="5" placeholder="输入任意包含敏感词的目录名、提示词或普通技术文本，测试实时脱敏与 100% 还原效果…"></textarea>
+
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <label class="inline-label" for="sandbox-mode">离线策略</label>
+              <select id="sandbox-mode" class="select">
+                <option value="static_fallback">离线自动静态兜底（默认）</option>
+                <option value="strict_fail_closed">Windows 离线即严格阻断</option>
+              </select>
+            </div>
+            <button id="btn-run-sandbox" class="btn btn-primary" type="button">运行沙盒试跑</button>
+          </div>
+
+          <div id="sandbox-error" class="alert alert-error hidden"></div>
+
+          <div id="sandbox-result" class="sandbox-result hidden">
+            <div class="result-meta" id="sandbox-meta"></div>
+            <div class="split-grid">
+              <div class="output-box">
+                <div class="output-head">发送给外网的安全文本（脱敏令牌已高亮）</div>
+                <div id="sandbox-sanitized" class="output-body mono"></div>
+              </div>
+              <div class="output-box">
+                <div class="output-head">本机本地还原校验文本</div>
+                <div id="sandbox-restored" class="output-body mono"></div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section id="panel-vault" class="panel" role="tabpanel">
+        <article class="card section-card">
+          <div class="section-head">
+            <div>
+              <h2>密码本词条管理</h2>
+              <p class="hint">原文列默认打码隐藏防社死；单行点击“显示”后仅在本地展示 15 秒并自动重新打码。</p>
+            </div>
+            <button id="btn-reload-vault" class="btn btn-secondary" type="button">刷新列表</button>
+          </div>
+
+          <form id="vault-add-form" class="add-bar">
+            <input id="vault-new-term" class="input" type="text" placeholder="输入要固定脱敏的新敏感词…" autocomplete="off" required>
+            <select id="vault-new-cat" class="select" aria-label="选择中性分类">
+              <option value="THEME">THEME（主题）</option>
+              <option value="STYLE">STYLE（风格）</option>
+              <option value="ROLE">ROLE（角色）</option>
+              <option value="SCENE">SCENE（场景）</option>
+              <option value="TAG">TAG（标签）</option>
+              <option value="NAME">NAME（名称）</option>
+              <option value="MISC">MISC（其他）</option>
+            </select>
+            <button class="btn btn-primary" type="submit">新增词条</button>
+          </form>
+
+          <div class="filter-bar">
+            <input id="vault-search" class="input" type="search" placeholder="按令牌编号搜索（例如 THEME_001）…">
+            <select id="vault-filter-cat" class="select">
+              <option value="">全部分类</option>
+              <option value="THEME">THEME</option>
+              <option value="STYLE">STYLE</option>
+              <option value="ROLE">ROLE</option>
+              <option value="SCENE">SCENE</option>
+              <option value="TAG">TAG</option>
+              <option value="NAME">NAME</option>
+              <option value="MISC">MISC</option>
+            </select>
+            <select id="vault-filter-source" class="select">
+              <option value="">全部来源</option>
+              <option value="llm">llm（模型识别）</option>
+              <option value="manual">manual（手动录入）</option>
+              <option value="static">static（静态兜底）</option>
+            </select>
+          </div>
+
+          <div id="vault-feedback" class="alert hidden"></div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>脱敏令牌</th>
+                  <th>分类</th>
+                  <th>来源</th>
+                  <th>原文（默认打码）</th>
+                  <th class="col-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody id="vault-tbody">
+                <tr><td colspan="5" class="empty-cell">正在加载密码本…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section id="panel-rules" class="panel" role="tabpanel">
+        <article class="card section-card">
+          <div class="section-head">
+            <div>
+              <h2>静态兜底规则编辑器</h2>
+              <p class="hint">当 Windows 节点未开机时生效。每行一条，支持 <code>分类:关键字</code>、<code>分类:re:正则表达式</code> 与 <code># 注释</code>。</p>
+            </div>
+            <span id="rules-count-pill" class="pill pill-neutral">加载中</span>
+          </div>
+
+          <div id="builtin-summary" class="builtin-strip"></div>
+
+          <div class="path-row">
+            <span>规则文件路径：</span>
+            <code id="rules-path" class="mono">~/.config/prompt-shield/static_rules.txt</code>
+          </div>
+
+          <textarea id="rules-editor" class="code-input mono" rows="13" spellcheck="false" placeholder="# 示例：&#10;THEME:某自定义敏感词&#10;TAG:re:DEMO-[0-9]{3,4}"></textarea>
+
+          <div class="toolbar">
+            <button id="btn-validate-rules" class="btn btn-secondary" type="button">仅校验语法</button>
+            <button id="btn-save-rules" class="btn btn-primary" type="button">校验并原子保存</button>
+          </div>
+
+          <div id="rules-feedback" class="alert hidden"></div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

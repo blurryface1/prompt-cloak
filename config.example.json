@@ -1,0 +1,14 @@
+{
+  "upstream_magpie_url": "http://127.0.0.1:3425/v1",
+  "windows_llm_url": "http://127.0.0.1:8080/v1",
+  "windows_model": "qwen3-vl-8b",
+  "windows_api_key_secret": "PROMPT_SHIELD_LLM_API_KEY",
+  "secrets_bin": "",
+  "fallback_mac_llm": false,
+  "mac_llm_url": "http://127.0.0.1:8081/v1",
+  "mac_model": "qwen3-8b-abliterated",
+  "offline_mode": "static_fallback",
+  "strict_blacklist": true,
+  "static_rules_path": "~/.config/prompt-shield/static_rules.txt",
+  "vault_path": "~/.local/share/prompt-shield/vault.db"
+}

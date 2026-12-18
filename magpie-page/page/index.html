@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>脱敏盾牌 · Prompt Shield</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: var(--magpie-bg, #f7f8fa);
+      --fg: var(--magpie-fg, #14181f);
+      --muted: var(--magpie-muted, #5c6675);
+      --border: var(--magpie-border, rgba(20, 24, 31, 0.12));
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--magpie-bg, #13151a);
+        --fg: var(--magpie-fg, #eef1f6);
+        --muted: var(--magpie-muted, #94a0b2);
+        --border: var(--magpie-border, rgba(255, 255, 255, 0.12));
+      }
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    }
+    .boot-card {
+      max-width: 420px;
+      padding: 24px 28px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      text-align: center;
+    }
+    .boot-title {
+      font-weight: 600;
+      font-size: 15px;
+      margin: 0 0 8px;
+    }
+    .boot-msg {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="boot-card">
+    <p class="boot-title">正在连接 Prompt Shield 控制台</p>
+    <p id="boot-status" class="boot-msg">正在等待本机回环页面服务就绪…</p>
+  </div>
+  <script src="_magpie/bridge.js"></script>
+  <script src="boot.js"></script>
+</body>
+</html>

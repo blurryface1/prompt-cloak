@@ -1,0 +1,31 @@
+{
+  "name": "prompt-shield-page",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Magpie native sidebar visual console for Prompt-Shield local semantic redaction",
+  "type": "module",
+  "main": "./index.mjs",
+  "keywords": [
+    "magpie-page"
+  ],
+  "magpie": {
+    "name": "Prompt Shield",
+    "page": {
+      "title": "Prompt Shield",
+      "titles": {
+        "zh": "脱敏盾牌",
+        "zh-TW": "脫敏盾牌"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 3462,
+        "option": "uiPort"
+      }
+    },
+    "permissions": [],
+    "options": {
+      "uiPort": 3462
+    }
+  }
+}

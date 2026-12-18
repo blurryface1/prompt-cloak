@@ -1,0 +1,10 @@
+{
+  "name": "prompt-shield-magpie-plugin",
+  "version": "0.2.0",
+  "description": "Magpie native Bun provider plugin for local Windows LLM & static-fallback reversible semantic redaction",
+  "type": "module",
+  "main": "./index.mjs",
+  "magpie": {
+    "maxConcurrency": 1
+  }
+}

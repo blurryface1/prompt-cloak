@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prompt-shield"
+version = "0.2.0"
+description = "Zero-proxy dual-plugin reversible semantic redaction core for Antigravity and Magpie"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+prompt-shield = "prompt_shield.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

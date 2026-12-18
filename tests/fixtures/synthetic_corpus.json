@@ -1,0 +1,616 @@
+[
+  {
+    "id": "case_01",
+    "text": "",
+    "findings": []
+  },
+  {
+    "id": "case_02",
+    "text": "   \n\t  ",
+    "findings": []
+  },
+  {
+    "id": "case_03",
+    "text": "The quick brown fox jumps over the lazy dog.",
+    "findings": []
+  },
+  {
+    "id": "case_04",
+    "text": "这是一段完全安全的日常说明文本。",
+    "findings": []
+  },
+  {
+    "id": "case_05",
+    "text": "Hello，世界！今天天气不错。",
+    "findings": []
+  },
+  {
+    "id": "case_06",
+    "text": "请把 NEBULA 文档放到 server room 里。",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_07",
+    "text": "The 星核档案 should be archived.",
+    "findings": [
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_08",
+    "text": "（注意：NEBULA_ALPHA！）",
+    "findings": [
+      {
+        "span": "NEBULA_ALPHA",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_09",
+    "text": "NEBULA, LUMEN; QUARTZ: 星核?",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      },
+      {
+        "span": "LUMEN",
+        "category": "STYLE"
+      },
+      {
+        "span": "QUARTZ",
+        "category": "SCENE"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_10",
+    "text": "NEBULA and NEBULA again NEBULA.",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_11",
+    "text": "云杉、云杉、还有云杉。",
+    "findings": [
+      {
+        "span": "云杉",
+        "category": "SCENE"
+      }
+    ]
+  },
+  {
+    "id": "case_12",
+    "text": "NEBULA 星核 NEBULA 星核 NEBULA",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_13",
+    "text": "See C:\\demo\\notes.txt for details.",
+    "findings": [
+      {
+        "span": "C:\\demo\\notes.txt",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_14",
+    "text": "/var/demo/archive/report.txt contains the note.",
+    "findings": [
+      {
+        "span": "/var/demo/archive/report.txt",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_15",
+    "text": "备份在 backup/demo_archive 目录下。",
+    "findings": [
+      {
+        "span": "backup/demo_archive",
+        "category": "SCENE"
+      }
+    ]
+  },
+  {
+    "id": "case_16",
+    "text": "路径 资料/星核/草稿.txt 已完成。",
+    "findings": [
+      {
+        "span": "资料/星核/草稿.txt",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_17",
+    "text": "File at C:\\Users\\demo user\\notes.txt is ready.",
+    "findings": [
+      {
+        "span": "C:\\Users\\demo user\\notes.txt",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_18",
+    "text": "NEBULA_PRIME 是主项目，NEBULA 是简称。",
+    "findings": [
+      {
+        "span": "NEBULA_PRIME",
+        "category": "NAME"
+      },
+      {
+        "span": "NEBULA",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_19",
+    "text": "星核核心模块已上线，星核也保留。",
+    "findings": [
+      {
+        "span": "星核核心模块",
+        "category": "THEME"
+      },
+      {
+        "span": "星核",
+        "category": "SCENE"
+      }
+    ]
+  },
+  {
+    "id": "case_20",
+    "text": "NEBULA_ALPHA only.",
+    "findings": [
+      {
+        "span": "NEBULA_ALPHA",
+        "category": "TAG"
+      },
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_21",
+    "text": "ALPHA_BETA_GAMMA appears once.",
+    "findings": [
+      {
+        "span": "ALPHA_BETA",
+        "category": "NAME"
+      },
+      {
+        "span": "BETA_GAMMA",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_22",
+    "text": "QUARTZ_ALPHA_BETA is marked.",
+    "findings": [
+      {
+        "span": "QUARTZ",
+        "category": "MISC"
+      },
+      {
+        "span": "QUARTZ_ALPHA",
+        "category": "TAG"
+      },
+      {
+        "span": "QUARTZ_ALPHA_BETA",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_23",
+    "text": "The label \"QUARTZ\" appears here.",
+    "findings": [
+      {
+        "span": "\"QUARTZ\"",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_24",
+    "text": "Code name \"NEBULA\" is quoted.",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_25",
+    "text": "Path token C:\\Demo\\Shield\\notes.txt here.",
+    "findings": [
+      {
+        "span": "C:\\Demo\\Shield\\notes.txt",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_26",
+    "text": "Value \"A\\B\" and literal slash token.",
+    "findings": [
+      {
+        "span": "\"A\\B\"",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_27",
+    "text": "line1\nNEBULA\nline3",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_28",
+    "text": "start QUARTZ\nLUMEN end",
+    "findings": [
+      {
+        "span": "QUARTZ\nLUMEN",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_29",
+    "text": "Begin \"A\\B\nC\" end",
+    "findings": [
+      {
+        "span": "\"A\\B\nC\"",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_30",
+    "text": "星核月轮云杉青岚，皆为例词。",
+    "findings": [
+      {
+        "span": "星核",
+        "category": "NAME"
+      },
+      {
+        "span": "月轮",
+        "category": "SCENE"
+      },
+      {
+        "span": "云杉",
+        "category": "STYLE"
+      },
+      {
+        "span": "青岚",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_31",
+    "text": "№ 星核 ± LUMEN → 月轮",
+    "findings": [
+      {
+        "span": "星核",
+        "category": "NAME"
+      },
+      {
+        "span": "LUMEN",
+        "category": "STYLE"
+      },
+      {
+        "span": "月轮",
+        "category": "SCENE"
+      }
+    ]
+  },
+  {
+    "id": "case_32",
+    "text": "【NEBULA】《星核》「LUMEN」",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "TAG"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      },
+      {
+        "span": "LUMEN",
+        "category": "STYLE"
+      }
+    ]
+  },
+  {
+    "id": "case_33",
+    "text": "{\"name\": \"NEBULA\", \"tag\": \"星核\"}",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "TAG"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_34",
+    "text": "def demo(): return \"NEBULA_ALPHA\"",
+    "findings": [
+      {
+        "span": "NEBULA_ALPHA",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_35",
+    "text": "NEBULA_ALPHA NEBULA NEBULA_ALPHA NEBULA",
+    "findings": [
+      {
+        "span": "NEBULA_ALPHA",
+        "category": "TAG"
+      },
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_36",
+    "text": "NEBULA星核LUMEN",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      },
+      {
+        "span": "LUMEN",
+        "category": "STYLE"
+      }
+    ]
+  },
+  {
+    "id": "case_37",
+    "text": "NEBULA NEBULA_NEBULA",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      },
+      {
+        "span": "NEBULA_NEBULA",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_38",
+    "text": "星核星核",
+    "findings": [
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_39",
+    "text": "哈哈哈",
+    "findings": [
+      {
+        "span": "哈哈",
+        "category": "STYLE"
+      }
+    ]
+  },
+  {
+    "id": "case_40",
+    "text": "Visit https://example.invalid/demo/NEBULA now.",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "TAG"
+      }
+    ]
+  },
+  {
+    "id": "case_41",
+    "text": "  NEBULA  ",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      }
+    ]
+  },
+  {
+    "id": "case_42",
+    "text": "\tNEBULA\t星核\t",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_43",
+    "text": "Nebula, NEBULA, nebula",
+    "findings": [
+      {
+        "span": "Nebula",
+        "category": "THEME"
+      },
+      {
+        "span": "NEBULA",
+        "category": "TAG"
+      },
+      {
+        "span": "nebula",
+        "category": "STYLE"
+      }
+    ]
+  },
+  {
+    "id": "case_44",
+    "text": "please review the NEBULA_QUARTZ design note",
+    "findings": [
+      {
+        "span": "NEBULA_QUARTZ design note",
+        "category": "SCENE"
+      }
+    ]
+  },
+  {
+    "id": "case_45",
+    "text": "请复核星核月轮的归档记录",
+    "findings": [
+      {
+        "span": "星核月轮的归档记录",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_46",
+    "text": "A1 B2 C3 D4 E5 F6 G7",
+    "findings": [
+      {
+        "span": "A1",
+        "category": "THEME"
+      },
+      {
+        "span": "B2",
+        "category": "STYLE"
+      },
+      {
+        "span": "C3",
+        "category": "ROLE"
+      },
+      {
+        "span": "D4",
+        "category": "SCENE"
+      },
+      {
+        "span": "E5",
+        "category": "TAG"
+      },
+      {
+        "span": "F6",
+        "category": "NAME"
+      },
+      {
+        "span": "G7",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_47",
+    "text": "/opt/demo/NEBULA/config.json and /opt/demo/NEBULA",
+    "findings": [
+      {
+        "span": "/opt/demo/NEBULA/config.json",
+        "category": "MISC"
+      },
+      {
+        "span": "/opt/demo/NEBULA",
+        "category": "MISC"
+      }
+    ]
+  },
+  {
+    "id": "case_48",
+    "text": "\"NEBULA\" vs \"星核\" vs \"NEBULA\"",
+    "findings": [
+      {
+        "span": "NEBULA",
+        "category": "THEME"
+      },
+      {
+        "span": "星核",
+        "category": "NAME"
+      }
+    ]
+  },
+  {
+    "id": "case_49",
+    "text": "LUMEN is a normal English word and stays intact.",
+    "findings": []
+  },
+  {
+    "id": "case_50",
+    "text": "「星核」NEBULA:\n  path=C:\\demo\\NEBULA.txt\n  tag=\"QUARTZ\"\n  end",
+    "findings": [
+      {
+        "span": "星核",
+        "category": "NAME"
+      },
+      {
+        "span": "NEBULA",
+        "category": "TAG"
+      },
+      {
+        "span": "C:\\demo\\NEBULA.txt",
+        "category": "MISC"
+      },
+      {
+        "span": "QUARTZ",
+        "category": "STYLE"
+      }
+    ]
+  }
+]

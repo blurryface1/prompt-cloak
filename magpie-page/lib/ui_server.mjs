@@ -1,0 +1,509 @@
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PAGE_DIR = path.resolve(__dirname, "..", "page");
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+const DEFAULT_CLI_PATH = path.join(REPO_ROOT, "bin", "prompt-shield");
+
+const MAX_BODY_BYTES = 256 * 1024;
+const CLI_TIMEOUT_MS = 60_000;
+const VALID_CATEGORIES = new Set(["THEME", "STYLE", "ROLE", "SCENE", "TAG", "NAME", "MISC"]);
+const ALLOWED_WAILS_ORIGINS = new Set(["wails://localhost", "wails://wails.localhost"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self'",
+  "img-src 'self' data:",
+  "frame-ancestors * wails:",
+].join("; ");
+
+const STATIC_ASSETS = {
+  "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
+  "/app.js": { file: "app.js", type: "application/javascript; charset=utf-8" },
+  "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
+};
+
+function resolveCliPath(customCliPath) {
+  if (customCliPath) return customCliPath;
+  if (process.env.PROMPT_SHIELD_CLI) return process.env.PROMPT_SHIELD_CLI;
+  if (fs.existsSync(DEFAULT_CLI_PATH)) return DEFAULT_CLI_PATH;
+  return path.join(os.homedir(), ".local", "bin", "prompt-shield");
+}
+
+function expandHome(rawPath) {
+  if (!rawPath) return "";
+  if (rawPath.startsWith("~/")) {
+    return path.join(os.homedir(), rawPath.slice(2));
+  }
+  return rawPath;
+}
+
+function isAllowedHost(hostHeader, expectedPort) {
+  if (!hostHeader || typeof hostHeader !== "string") return false;
+  const trimmed = hostHeader.trim().toLowerCase();
+  const allowed = new Set([
+    `127.0.0.1:${expectedPort}`,
+    `localhost:${expectedPort}`,
+    `[::1]:${expectedPort}`,
+  ]);
+  if (expectedPort === 80) {
+    allowed.add("127.0.0.1");
+    allowed.add("localhost");
+    allowed.add("[::1]");
+  }
+  return allowed.has(trimmed);
+}
+
+function isAllowedOrigin(originHeader, expectedPort) {
+  if (originHeader === undefined || originHeader === "") return true;
+  const trimmed = String(originHeader).trim().toLowerCase();
+  if (trimmed === "null" || ALLOWED_WAILS_ORIGINS.has(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" || !LOOPBACK_HOSTS.has(parsed.hostname)) return false;
+    const originPort = parsed.port ? Number(parsed.port) : 80;
+    return originPort === expectedPort;
+  } catch {
+    return false;
+  }
+}
+
+function tokensEqual(expected, received) {
+  if (typeof received !== "string" || received.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(received, "utf8"));
+}
+
+function baseHeaders(contentType) {
+  return {
+    "Content-Type": contentType,
+    "Content-Security-Policy": CSP_HEADER,
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+  };
+}
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, baseHeaders("application/json; charset=utf-8"));
+  res.end(JSON.stringify(payload));
+}
+
+function sendText(res, statusCode, text, contentType = "text/plain; charset=utf-8") {
+  res.writeHead(statusCode, baseHeaders(contentType));
+  res.end(text);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const contentType = String(req.headers["content-type"] || "").toLowerCase();
+    if (!contentType.startsWith("application/json")) {
+      reject(Object.assign(new Error("Content-Type must be application/json"), { statusCode: 415 }));
+      return;
+    }
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        req.destroy();
+        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          reject(Object.assign(new Error("JSON payload must be an object"), { statusCode: 400 }));
+          return;
+        }
+        resolve(parsed);
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON body"), { statusCode: 400 }));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function runCli(cliPath, args, stdinText, extraEnv) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, ...(extraEnv || {}) };
+    const child = execFile(
+      cliPath,
+      args,
+      { env, timeout: CLI_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        const code = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
+        resolve({ code, stdout: String(stdout || ""), stderr: String(stderr || "") });
+      }
+    );
+    child.on("error", reject);
+    if (stdinText !== undefined && stdinText !== null) child.stdin.write(stdinText);
+    child.stdin.end();
+  });
+}
+
+function parseJsonOutput(stdout) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+function computeEffectiveMode(statusData, providerOpts) {
+  const winOk = Boolean(statusData?.backend?.windows?.ok);
+  const macOk = Boolean(statusData?.backend?.mac_fallback?.ok);
+  if (winOk) return "windows_llm";
+  if (providerOpts?.fallback_mac_llm && macOk) return "mac_fallback";
+  if (providerOpts?.strict_fail_closed) return "strict_blocked";
+  return "static_fallback";
+}
+
+function atomicWritePrivateFile(targetPath, content) {
+  const parent = path.dirname(targetPath);
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const rand = crypto.randomBytes(6).toString("hex");
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${rand}`;
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw err;
+  }
+}
+
+function checkAntigravityPlugin() {
+  return [
+    path.join(REPO_ROOT, ".agents", "plugins", "prompt-shield", "plugin.json"),
+    path.join(os.homedir(), ".gemini", "plugins", "prompt-shield", "plugin.json"),
+  ].some((p) => fs.existsSync(p));
+}
+
+async function resolveAuthoritativeRulesPath(ctx) {
+  if (ctx.staticRulesPath) return ctx.staticRulesPath;
+  const probe = await runCli(ctx.cliPath, ["validate-rules"], "", ctx.cliEnv);
+  const parsed = parseJsonOutput(probe.stdout);
+  if (parsed && typeof parsed.static_rules_path === "string" && parsed.static_rules_path) {
+    return expandHome(parsed.static_rules_path);
+  }
+  return path.join(os.homedir(), ".config", "prompt-shield", "static_rules.txt");
+}
+
+async function handleStatus(ctx, reqUrl, res) {
+  const ns = (reqUrl.searchParams.get("namespace") || "default").trim() || "default";
+  const result = await runCli(ctx.cliPath, ["status", "--probe-all", "--namespace", ns], null, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 502, { ok: false, error: "Unable to parse prompt-shield status output" });
+    return;
+  }
+  const liveOpts = ctx.getProviderOptions ? ctx.getProviderOptions() : null;
+  const providerOpts = liveOpts || {
+    strict_fail_closed: parsed.offline_mode === "strict_fail_closed",
+    fallback_mac_llm: Boolean(parsed.backend?.mac_fallback?.enabled),
+    strict_blacklist: true,
+    source: "cli_default",
+  };
+  sendJson(res, 200, {
+    ok: true,
+    namespace: parsed.namespace,
+    mapping_count: parsed.mapping_count,
+    rules_epoch: parsed.rules_epoch,
+    static_rules_path: parsed.static_rules_path,
+    backend: parsed.backend,
+    provider_options: providerOpts,
+    effective_mode: computeEffectiveMode(parsed, providerOpts),
+    antigravity_plugin_present: checkAntigravityPlugin(),
+  });
+}
+
+async function handleTestSanitize(ctx, req, res) {
+  const body = await readJsonBody(req);
+  if (typeof body.text !== "string") {
+    sendJson(res, 400, { ok: false, error: "Missing text string" });
+    return;
+  }
+  const liveOpts = ctx.getProviderOptions ? ctx.getProviderOptions() : null;
+  const payload = {
+    text: body.text,
+    namespace: typeof body.namespace === "string" && body.namespace.trim() ? body.namespace.trim() : "default",
+    sandbox_only: true,
+  };
+  if (typeof body.offline_mode === "string") {
+    payload.offline_mode = body.offline_mode;
+  } else if (liveOpts) {
+    payload.offline_mode = liveOpts.strict_fail_closed ? "strict_fail_closed" : "static_fallback";
+  }
+  if (typeof body.fallback_mac_llm === "boolean") {
+    payload.fallback_mac_llm = body.fallback_mac_llm;
+  } else if (liveOpts) {
+    payload.fallback_mac_llm = Boolean(liveOpts.fallback_mac_llm);
+  }
+  if (typeof body.strict_blacklist === "boolean") {
+    payload.strict_blacklist = body.strict_blacklist;
+  } else if (liveOpts) {
+    payload.strict_blacklist = liveOpts.strict_blacklist !== false;
+  }
+
+  const result = await runCli(ctx.cliPath, ["test-sanitize"], JSON.stringify(payload), ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 502, { ok: false, error: "Invalid response from test-sanitize" });
+    return;
+  }
+  sendJson(res, parsed.ok ? 200 : result.code === 2 ? 400 : 503, parsed);
+}
+
+async function handleVaultList(ctx, reqUrl, res) {
+  const ns = (reqUrl.searchParams.get("namespace") || "default").trim() || "default";
+  const category = (reqUrl.searchParams.get("category") || "").trim().toUpperCase();
+  const source = (reqUrl.searchParams.get("source") || "").trim().toLowerCase();
+  const query = (reqUrl.searchParams.get("q") || "").trim().toLowerCase();
+
+  const result = await runCli(ctx.cliPath, ["dict", "--namespace", ns, "list"], null, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (result.code !== 0 || !parsed) {
+    sendJson(res, 502, { ok: false, error: "Failed to read vault list" });
+    return;
+  }
+  let items = Array.isArray(parsed.items) ? parsed.items : [];
+  if (category) items = items.filter((item) => item.category === category);
+  if (source) items = items.filter((item) => String(item.source || "").toLowerCase() === source);
+  if (query) items = items.filter((item) => String(item.token || "").toLowerCase().includes(query));
+
+  sendJson(res, 200, {
+    ok: true,
+    namespace: ns,
+    total: parsed.count ?? items.length,
+    filtered_count: items.length,
+    items: items.map((item) => ({
+      token: item.token,
+      category: item.category,
+      source: item.source,
+      raw_length: item.raw_length ?? 0,
+    })),
+  });
+}
+
+async function handleVaultReveal(ctx, reqUrl, res) {
+  const ns = (reqUrl.searchParams.get("namespace") || "default").trim() || "default";
+  const token = (reqUrl.searchParams.get("token") || "").trim();
+  if (!token) {
+    sendJson(res, 400, { ok: false, error: "Missing token parameter" });
+    return;
+  }
+  const result = await runCli(ctx.cliPath, ["dict", "--namespace", ns, "reveal", token], null, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 502, { ok: false, error: "Failed to reveal token" });
+    return;
+  }
+  sendJson(res, parsed.found ? 200 : 404, parsed.found ? { ok: true, ...parsed } : { ok: false, found: false, error: "Token not found" });
+}
+
+async function handleVaultAdd(ctx, req, res) {
+  const body = await readJsonBody(req);
+  const term = typeof body.term === "string" ? body.term.trim() : "";
+  const category = String(body.category || "MISC").trim().toUpperCase();
+  const ns = typeof body.namespace === "string" && body.namespace.trim() ? body.namespace.trim() : "default";
+  if (!term || !VALID_CATEGORIES.has(category)) {
+    sendJson(res, 400, { ok: false, error: !term ? "Term must be non-empty" : "Unsupported category" });
+    return;
+  }
+  const result = await runCli(
+    ctx.cliPath,
+    ["dict", "--namespace", ns, "add", "--category", category, "--stdin"],
+    term,
+    ctx.cliEnv
+  );
+  const parsed = parseJsonOutput(result.stdout);
+  if (result.code !== 0 || !parsed) {
+    sendJson(res, 500, { ok: false, error: "Failed to add vault entry" });
+    return;
+  }
+  sendJson(res, 200, { ok: true, token: parsed.added, category: parsed.category });
+}
+
+async function handleVaultRemove(ctx, req, res) {
+  const body = await readJsonBody(req);
+  const target = typeof body.target === "string" ? body.target.trim() : "";
+  const ns = typeof body.namespace === "string" && body.namespace.trim() ? body.namespace.trim() : "default";
+  if (!target) {
+    sendJson(res, 400, { ok: false, error: "Target must be non-empty" });
+    return;
+  }
+  const result = await runCli(ctx.cliPath, ["dict", "--namespace", ns, "rm", "--stdin"], target, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 500, { ok: false, error: "Failed to remove vault entry" });
+    return;
+  }
+  sendJson(res, parsed.removed ? 200 : 404, { ok: Boolean(parsed.removed), removed: Boolean(parsed.removed) });
+}
+
+async function handleStaticRulesGet(ctx, res) {
+  const rulesPath = await resolveAuthoritativeRulesPath(ctx);
+  const exists = fs.existsSync(rulesPath);
+  const content = exists ? fs.readFileSync(rulesPath, "utf8") : "";
+  const result = await runCli(ctx.cliPath, ["validate-rules"], content, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 502, { ok: false, error: "Failed to inspect static rules" });
+    return;
+  }
+  sendJson(res, 200, {
+    ok: true,
+    path: rulesPath,
+    exists,
+    content,
+    valid: Boolean(parsed.ok),
+    count: parsed.count ?? 0,
+    errors: parsed.errors ?? [],
+    builtin_summary: parsed.builtin_summary ?? {},
+  });
+}
+
+async function handleStaticRulesPost(ctx, req, res) {
+  const body = await readJsonBody(req);
+  if (typeof body.content !== "string") {
+    sendJson(res, 400, { ok: false, error: "Missing content string" });
+    return;
+  }
+  const dryRun = body.validate_only === true;
+  const result = await runCli(ctx.cliPath, ["validate-rules"], body.content, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 502, { ok: false, error: "Validation engine failed" });
+    return;
+  }
+  if (!parsed.ok) {
+    sendJson(res, 400, { ok: false, valid: false, count: parsed.count ?? 0, errors: parsed.errors ?? [] });
+    return;
+  }
+  const rulesPath = ctx.staticRulesPath || expandHome(parsed.static_rules_path || "");
+  if (!dryRun) {
+    atomicWritePrivateFile(rulesPath, body.content);
+  }
+  sendJson(res, 200, { ok: true, valid: true, saved: !dryRun, count: parsed.count ?? 0, path: rulesPath });
+}
+
+async function dispatchApi(ctx, req, reqUrl, res) {
+  if (!tokensEqual(ctx.uiToken, req.headers["x-shield-ui-token"])) {
+    sendJson(res, 403, { ok: false, error: "Invalid or missing UI token" });
+    return;
+  }
+  const key = `${req.method} ${reqUrl.pathname}`;
+  const routes = {
+    "GET /api/status": () => handleStatus(ctx, reqUrl, res),
+    "POST /api/test-sanitize": () => handleTestSanitize(ctx, req, res),
+    "GET /api/vault": () => handleVaultList(ctx, reqUrl, res),
+    "GET /api/vault/reveal": () => handleVaultReveal(ctx, reqUrl, res),
+    "POST /api/vault/add": () => handleVaultAdd(ctx, req, res),
+    "POST /api/vault/remove": () => handleVaultRemove(ctx, req, res),
+    "GET /api/static-rules": () => handleStaticRulesGet(ctx, res),
+    "POST /api/static-rules": () => handleStaticRulesPost(ctx, req, res),
+  };
+  const handler = routes[key];
+  if (!handler) {
+    sendJson(res, 404, { ok: false, error: "API route not found" });
+    return;
+  }
+  await handler();
+}
+
+function createRequestHandler(ctx) {
+  return async (req, res) => {
+    try {
+      if (!isAllowedHost(req.headers.host, ctx.port)) {
+        sendJson(res, 403, { ok: false, error: "Forbidden host" });
+        return;
+      }
+      if (!isAllowedOrigin(req.headers.origin, ctx.port)) {
+        sendJson(res, 403, { ok: false, error: "Forbidden origin" });
+        return;
+      }
+      const reqUrl = new URL(req.url || "/", `http://${req.headers.host}`);
+      const pathname = reqUrl.pathname;
+
+      if (req.method === "GET" && (pathname === "/" || pathname === "/app.html")) {
+        const rawHtml = fs.readFileSync(path.join(PAGE_DIR, "app.html"), "utf8");
+        const injected = rawHtml.replace(
+          "<!--SHIELD_META_TOKEN-->",
+          `<meta name="shield-ui-token" content="${ctx.uiToken}">`
+        );
+        sendText(res, 200, injected, "text/html; charset=utf-8");
+        return;
+      }
+      if (req.method === "GET" && STATIC_ASSETS[pathname]) {
+        const asset = STATIC_ASSETS[pathname];
+        sendText(res, 200, fs.readFileSync(path.join(PAGE_DIR, asset.file), "utf8"), asset.type);
+        return;
+      }
+      if (pathname.startsWith("/api/")) {
+        await dispatchApi(ctx, req, reqUrl, res);
+        return;
+      }
+      sendText(res, 404, "Not found");
+    } catch (err) {
+      const status = err && typeof err.statusCode === "number" ? err.statusCode : 500;
+      sendJson(res, status, { ok: false, error: status >= 500 ? "Internal UI service error" : err.message });
+    }
+  };
+}
+
+export async function startUiServer(options = {}) {
+  const port = options.port ?? 3462;
+  const uiToken = options.uiToken || crypto.randomBytes(32).toString("hex");
+  const cliPath = resolveCliPath(options.cliPath);
+  const staticRulesPath = options.staticRulesPath ? expandHome(options.staticRulesPath) : null;
+  const cliEnv = { ...(options.cliEnv || {}) };
+  if (staticRulesPath && !cliEnv.PROMPT_SHIELD_STATIC_RULES) {
+    cliEnv.PROMPT_SHIELD_STATIC_RULES = staticRulesPath;
+  }
+
+  const ctx = {
+    port,
+    uiToken,
+    cliPath,
+    cliEnv,
+    staticRulesPath,
+    getProviderOptions: options.getProviderOptions || null,
+  };
+  const server = http.createServer(createRequestHandler(ctx));
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+
+  if (options.unrefServer) server.unref();
+  const addr = server.address();
+  ctx.port = typeof addr === "object" && addr ? addr.port : port;
+
+  return {
+    port: ctx.port,
+    uiToken,
+    server,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}

@@ -1,0 +1,6 @@
+{
+  "name": "prompt-shield",
+  "version": "0.1.0",
+  "author": "blurryface1",
+  "description": "Local Windows LLM & static-fallback reversible semantic redaction hooks for Antigravity"
+}
