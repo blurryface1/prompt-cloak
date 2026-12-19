@@ -97,6 +97,8 @@ class LocalLLMBackend:
         self._gpu_lock = threading.Lock()
         self._key_lock = threading.Lock()
         self._cached_win_key: Optional[str] = None
+        self._win_down_until: float = 0.0
+        self._win_down_detail: str = "unreachable"
 
     def _load_windows_api_key(self) -> Optional[str]:
         env_key = os.environ.get(self._config.windows_api_key_secret, "").strip()
@@ -193,18 +195,27 @@ class LocalLLMBackend:
 
     def _select_target(self) -> EndpointTarget:
         win_err = "unreachable"
-        try:
-            win_key = self._load_windows_api_key()
-            win_ok, win_err = self.probe_endpoint(self._config.windows_llm_url, win_key)
-            if win_ok:
-                return EndpointTarget(
-                    name="windows",
-                    base_url=self._config.windows_llm_url,
-                    model=self._config.windows_model,
-                    api_key=win_key,
-                )
-        except BackendUnavailableError as exc:
-            win_err = str(exc)
+        now = time.monotonic()
+        if now < self._win_down_until:
+            win_err = self._win_down_detail
+        else:
+            try:
+                win_key = self._load_windows_api_key()
+                win_ok, win_err = self.probe_endpoint(self._config.windows_llm_url, win_key)
+                if win_ok:
+                    self._win_down_until = 0.0
+                    return EndpointTarget(
+                        name="windows",
+                        base_url=self._config.windows_llm_url,
+                        model=self._config.windows_model,
+                        api_key=win_key,
+                    )
+                self._win_down_until = time.monotonic() + 15.0
+                self._win_down_detail = win_err
+            except BackendUnavailableError as exc:
+                win_err = str(exc)
+                self._win_down_until = time.monotonic() + 15.0
+                self._win_down_detail = win_err
 
         if self._config.fallback_mac_llm:
             mac_ok, mac_err = self.probe_endpoint(self._config.mac_llm_url, "local")

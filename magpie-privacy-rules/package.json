@@ -1,0 +1,73 @@
+{
+  "name": "prompt-cloak-privacy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Magpie native global privacyRules plugin powered by Prompt-Cloak local LLM and ONNX semantic redaction",
+  "magpie": {
+    "privacyRules": {
+      "command": "bin/privacy-helper",
+      "args": [],
+      "name": {
+        "en": "Prompt Cloak",
+        "zh": "脱敏斗篷（本地语义脱敏）",
+        "zh-TW": "脫敏斗篷（本地語義脫敏）"
+      },
+      "summary": {
+        "en": "Reversible local semantic redaction across all Magpie models without switching providers.",
+        "zh": "调用本地大模型与轻量 ONNX 语义检测，对所有经 Magpie 转发的模型实现全局无感脱敏与流式自动还原。",
+        "zh-TW": "呼叫本地大模型與輕量 ONNX 語義偵測，對所有經 Magpie 轉發的模型實現全局無感脫敏與串流自動還原。"
+      },
+      "categories": [
+        {
+          "id": "theme",
+          "name": { "en": "Sensitive Themes", "zh": "主题敏感词" },
+          "summary": { "en": "Sensitive themes and topical phrases", "zh": "涉及敏感主题或内容审核触发词" },
+          "label": "THEME",
+          "on": true
+        },
+        {
+          "id": "style",
+          "name": { "en": "Style & Genres", "zh": "风格与类型" },
+          "summary": { "en": "Sensitive style, genre, or aesthetic tags", "zh": "敏感风格、题材与类型短语" },
+          "label": "STYLE",
+          "on": true
+        },
+        {
+          "id": "role",
+          "name": { "en": "Roles", "zh": "角色设定" },
+          "summary": { "en": "Sensitive character or role descriptions", "zh": "敏感角色与人设词" },
+          "label": "ROLE",
+          "on": true
+        },
+        {
+          "id": "scene",
+          "name": { "en": "Scenes", "zh": "场景描述" },
+          "summary": { "en": "Sensitive scene or setting phrases", "zh": "敏感场景与环境描述" },
+          "label": "SCENE",
+          "on": true
+        },
+        {
+          "id": "tag",
+          "name": { "en": "Catalog Codes & Tags", "zh": "番号与标签" },
+          "summary": { "en": "Catalog identifiers and sensitive tags", "zh": "敏感标签、编号与分类代码" },
+          "label": "TAG",
+          "on": true
+        },
+        {
+          "id": "name",
+          "name": { "en": "Private Names", "zh": "私密专名" },
+          "summary": { "en": "Private project codenames or sensitive proper names", "zh": "私密代号、目录名与专有名称" },
+          "label": "NAME",
+          "on": true
+        },
+        {
+          "id": "misc",
+          "name": { "en": "Other Sensitive Terms", "zh": "其他敏感词" },
+          "summary": { "en": "General custom or detected sensitive spans", "zh": "其他自定义或语义识别出的敏感词" },
+          "label": "MISC",
+          "on": true
+        }
+      ]
+    }
+  }
+}

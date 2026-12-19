@@ -10,7 +10,7 @@ from typing import Dict, Iterable, List, Optional, Protocol, Sequence, Tuple
 from .config import ShieldConfig
 from .llm_backend import BackendError, BackendUnavailableError, DetectedSpan
 from .static_rules import detect_static_spans, load_static_rules
-from .vault import ShieldVault, VALID_CATEGORIES
+from .vault import ShieldVault, VALID_CATEGORIES, normalize_category
 
 TOKEN_PATTERN = re.compile(
     r"‹PS:(?:" + "|".join(VALID_CATEGORIES) + r")_\d{3,}›"
@@ -106,6 +106,26 @@ class RestoreResult:
     restored_text: str
     restored_count: int
     unknown_tokens: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ByteSpan:
+    """Detected sensitive span expressed as UTF-8 byte offsets for native gateway redactors."""
+
+    start: int
+    end: int
+    score: float
+    label: str
+
+
+def char_offsets_to_utf8_bytes(text: str) -> List[int]:
+    """Build a mapping from Python character indices [0..len(text)] to UTF-8 byte offsets."""
+    offsets = [0] * (len(text) + 1)
+    byte_pos = 0
+    for idx, ch in enumerate(text):
+        byte_pos += len(ch.encode("utf-8"))
+        offsets[idx + 1] = byte_pos
+    return offsets
 
 
 def split_text_chunks(text: str, max_chars: int) -> List[str]:
@@ -400,6 +420,116 @@ class RedactionEngine:
         """Resolve a single token from the vault for streaming restoration."""
         ns = namespace or self._config.default_namespace
         return self._vault.lookup_token(ns, token)
+
+    def detect_spans_with_offsets(
+        self,
+        text: str,
+        namespace: Optional[str] = None,
+        use_llm: bool = True,
+        persist_new_terms: bool = True,
+        deadline_monotonic: Optional[float] = None,
+    ) -> List[ByteSpan]:
+        """Detect sensitive spans across text and return non-overlapping UTF-8 byte offsets."""
+        ns = namespace or self._config.default_namespace
+        if not text or not text.strip():
+            return []
+
+        self._ensure_blacklist_registered(ns)
+        records = self._vault.list_mappings(ns)
+        span_meta: Dict[str, Tuple[str, float]] = {
+            r.raw_span: (normalize_category(r.category), 1.0) for r in records
+        }
+        rules = load_static_rules(self._config.static_rules_path)
+        for static_hit in detect_static_spans(text, rules):
+            if static_hit.span and static_hit.span not in span_meta:
+                span_meta[static_hit.span] = (normalize_category(static_hit.category), 1.0)
+
+        if use_llm:
+            self._collect_llm_spans_for_offsets(
+                text,
+                ns,
+                span_meta,
+                persist_new_terms=persist_new_terms,
+                deadline_monotonic=deadline_monotonic,
+            )
+
+        protected = _existing_token_ranges(text)
+        candidates: List[Tuple[int, int, str, float]] = []
+        for raw_span, (label, score) in span_meta.items():
+            for start, end in _find_all_occurrences(text, raw_span):
+                if any(not (end <= p_s or start >= p_e) for p_s, p_e in protected):
+                    continue
+                candidates.append((start, end, label, score))
+
+        if not candidates:
+            return []
+
+        ordered = sorted(candidates, key=lambda item: (item[0], -(item[1] - item[0]), -item[3]))
+        byte_offsets = char_offsets_to_utf8_bytes(text)
+        selected: List[ByteSpan] = []
+        cursor = 0
+        for start, end, label, score in ordered:
+            if start < cursor or start >= end:
+                continue
+            selected.append(
+                ByteSpan(
+                    start=byte_offsets[start],
+                    end=byte_offsets[end],
+                    score=max(0.5, min(1.0, float(score))),
+                    label=normalize_category(label),
+                )
+            )
+            cursor = end
+        return selected
+
+    def _collect_llm_spans_for_offsets(
+        self,
+        text: str,
+        namespace: str,
+        span_meta: Dict[str, Tuple[str, float]],
+        persist_new_terms: bool,
+        deadline_monotonic: Optional[float],
+    ) -> None:
+        chunks = split_text_chunks(text, self._config.max_chunk_chars)
+        for chunk in chunks:
+            if not chunk.strip():
+                continue
+            try:
+                remaining: Optional[float] = None
+                if deadline_monotonic is not None:
+                    remaining = deadline_monotonic - time.monotonic()
+                    if remaining <= 0.2:
+                        raise BackendUnavailableError("Total detection deadline exceeded")
+                if remaining is not None:
+                    try:
+                        findings, _backend = self._detector.detect_sensitive_spans(
+                            chunk, timeout_override_s=remaining
+                        )
+                    except TypeError:
+                        findings, _backend = self._detector.detect_sensitive_spans(chunk)
+                else:
+                    findings, _backend = self._detector.detect_sensitive_spans(chunk)
+            except BackendError:
+                if self._config.offline_mode != "static_fallback":
+                    raise
+                return
+
+            for finding in findings:
+                span = finding.span
+                if not span or TOKEN_PATTERN.search(span) or span not in chunk:
+                    continue
+                if not _is_plausible_llm_span(span):
+                    continue
+                cat = normalize_category(finding.category)
+                if span not in span_meta:
+                    span_meta[span] = (cat, 0.92)
+                    if persist_new_terms:
+                        self._vault.get_or_create_token(
+                            namespace=namespace,
+                            raw_span=span,
+                            category=cat,
+                            source="llm",
+                        )
 
     def add_manual_terms(
         self,

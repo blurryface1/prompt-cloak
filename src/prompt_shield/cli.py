@@ -184,6 +184,22 @@ def _cmd_restore(config: ShieldConfig, args: argparse.Namespace) -> int:
         vault.close()
 
 
+def _touch_privacy_stamp(config: ShieldConfig) -> None:
+    """Bump optional Magpie privacyRules stamp file so RulePack refreshes cached detections."""
+    candidates = []
+    if config.privacy_stamp_path:
+        candidates.append(Path(config.privacy_stamp_path))
+    repo_stamp = Path(__file__).resolve().parents[2] / "magpie-privacy-rules" / "epoch.stamp"
+    if repo_stamp.parent.is_dir():
+        candidates.append(repo_stamp)
+    now_str = f"{time.time_ns()}\n"
+    for target in candidates:
+        try:
+            target.write_text(now_str, encoding="utf-8")
+        except OSError:
+            pass
+
+
 def _cmd_dict(config: ShieldConfig, args: argparse.Namespace) -> int:
     vault, _, engine = _build_runtime(config)
     ns = args.namespace or config.default_namespace
@@ -194,6 +210,7 @@ def _cmd_dict(config: ShieldConfig, args: argparse.Namespace) -> int:
                 print(json.dumps({"ok": False, "error": "Empty term"}, ensure_ascii=False))
                 return 2
             created = engine.add_manual_terms([(term, args.category)], namespace=ns)
+            _touch_privacy_stamp(config)
             print(json.dumps({"added": created[0][1], "category": args.category}, ensure_ascii=False))
             return 0
         if args.dict_action == "rm":
@@ -202,6 +219,8 @@ def _cmd_dict(config: ShieldConfig, args: argparse.Namespace) -> int:
                 print(json.dumps({"removed": False, "error": "Empty target"}, ensure_ascii=False))
                 return 2
             ok = vault.remove_mapping(ns, target)
+            if ok:
+                _touch_privacy_stamp(config)
             print(json.dumps({"removed": ok}, ensure_ascii=False))
             return 0 if ok else 1
         if args.dict_action == "reveal":

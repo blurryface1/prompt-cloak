@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+HELPER_PY="$SCRIPT_DIR/../helper.py"
+
+if [ -n "${PROMPT_SHIELD_PYTHON:-}" ] && [ -x "${PROMPT_SHIELD_PYTHON}" ]; then
+  exec "$PROMPT_SHIELD_PYTHON" -u "$HELPER_PY" "$@"
+fi
+if [ -x /opt/homebrew/bin/python3 ]; then
+  exec /opt/homebrew/bin/python3 -u "$HELPER_PY" "$@"
+fi
+exec /usr/bin/env python3 -u "$HELPER_PY" "$@"

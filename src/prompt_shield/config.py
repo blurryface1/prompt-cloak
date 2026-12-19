@@ -36,6 +36,7 @@ class ShieldConfig:
     blacklist_terms: List[str] = field(default_factory=list)
     offline_mode: str = "static_fallback"
     static_rules_path: str = str(DEFAULT_STATIC_RULES_PATH)
+    privacy_stamp_path: str = ""
 
 
 def _expand(path_str: str) -> str:
@@ -75,6 +76,15 @@ def load_config(config_path: Optional[Path] = None) -> ShieldConfig:
             return os.environ[env_key].strip()
         return data.get(key, default)
 
+    def pick_any(keys: tuple[str, ...], env_keys: tuple[str, ...], default: Any) -> Any:
+        for env_key in env_keys:
+            if env_key in os.environ and os.environ[env_key].strip() != "":
+                return os.environ[env_key].strip()
+        for key in keys:
+            if key in data and data[key] is not None and str(data[key]).strip() != "":
+                return data[key]
+        return default
+
     blacklist = data.get("blacklist_terms", [])
     if not isinstance(blacklist, list):
         raise ValueError("blacklist_terms must be a JSON list of strings")
@@ -84,6 +94,10 @@ def load_config(config_path: Optional[Path] = None) -> ShieldConfig:
     ).strip().lower()
     if raw_offline_mode not in VALID_OFFLINE_MODES:
         raw_offline_mode = "static_fallback"
+
+    raw_stamp = str(
+        pick("privacy_stamp_path", "PROMPT_SHIELD_PRIVACY_STAMP", "")
+    ).strip()
 
     return ShieldConfig(
         upstream_magpie_url=str(
@@ -100,13 +114,27 @@ def load_config(config_path: Optional[Path] = None) -> ShieldConfig:
         if (raw_secrets := str(pick("secrets_bin", "PROMPT_SHIELD_SECRETS_BIN", DEFAULT_SECRETS_BIN)).strip())
         else "",
         fallback_mac_llm=_parse_bool(
-            pick("fallback_mac_llm", "PROMPT_SHIELD_FALLBACK_MAC", False),
+            pick_any(
+                ("fallback_llm_enabled", "fallback_mac_llm"),
+                ("PROMPT_SHIELD_FALLBACK_LLM", "PROMPT_SHIELD_FALLBACK_MAC"),
+                False,
+            ),
             False,
         ),
         mac_llm_url=str(
-            pick("mac_llm_url", "PROMPT_SHIELD_MAC_LLM_URL", "http://127.0.0.1:8081/v1")
+            pick_any(
+                ("fallback_llm_url", "mac_llm_url"),
+                ("PROMPT_SHIELD_FALLBACK_LLM_URL", "PROMPT_SHIELD_MAC_LLM_URL"),
+                "http://127.0.0.1:8081/v1",
+            )
         ).rstrip("/"),
-        mac_model=str(pick("mac_model", "PROMPT_SHIELD_MAC_MODEL", "qwen3-8b-abliterated")),
+        mac_model=str(
+            pick_any(
+                ("fallback_llm_model", "mac_model"),
+                ("PROMPT_SHIELD_FALLBACK_LLM_MODEL", "PROMPT_SHIELD_MAC_MODEL"),
+                "qwen3-8b-abliterated",
+            )
+        ),
         vault_path=_expand(
             str(pick("vault_path", "PROMPT_SHIELD_VAULT_PATH", str(DEFAULT_VAULT_PATH)))
         ),
@@ -131,4 +159,5 @@ def load_config(config_path: Optional[Path] = None) -> ShieldConfig:
                 )
             )
         ),
+        privacy_stamp_path=_expand(raw_stamp) if raw_stamp else "",
     )

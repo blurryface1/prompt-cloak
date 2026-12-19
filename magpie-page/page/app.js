@@ -70,24 +70,33 @@
     }
   }
 
-  function renderProviderSwitches(opts) {
+  function renderProviderSwitches(opts, privacyRules) {
     const host = document.getElementById("provider-switches");
     host.textContent = "";
+    const pr = privacyRules || {};
     const defs = [
       {
-        name: "Windows 离线严格阻断",
-        on: Boolean(opts.strict_fail_closed),
-        desc: opts.strict_fail_closed ? "已开启：离线时直接阻断外发 (503)" : "关闭（默认）：离线自动走静态兜底",
+        name: "Magpie 全局无感规则包",
+        on: Boolean(pr.ready),
+        desc: pr.ready
+          ? "已生效：所有经 Magpie 的模型自动双向脱敏与还原"
+          : pr.plugin_installed
+            ? "插件已装，请在 Privacy & Security 开启脱敏与个人数据脱敏"
+            : "未挂载 magpie-privacy-rules 插件",
       },
       {
-        name: "自动备援 Mac 本地模型",
+        name: "二级语义备援节点",
         on: Boolean(opts.fallback_mac_llm),
-        desc: opts.fallback_mac_llm ? "已开启：优先接管已运行的 :8081" : "关闭：仅在需要时手动开启",
+        desc: opts.fallback_mac_llm
+          ? "已开启：主节点离线时自动切换至二级备援（如飞牛 ONNX）"
+          : "关闭：主节点离线后直接降级静态规则",
       },
       {
-        name: "严格黑名单二次复检",
-        on: opts.strict_blacklist !== false,
-        desc: opts.strict_blacklist !== false ? "已开启：外发前二次扫描残余敏感词" : "关闭：仅按主流程结果放行",
+        name: "离线严格阻断策略",
+        on: Boolean(opts.strict_fail_closed),
+        desc: opts.strict_fail_closed
+          ? "已开启：双节点离线时返回 Fail-Closed 阻断外发"
+          : "关闭（默认）：双节点离线时自动降级静态词典兜底",
       },
     ];
     for (const item of defs) {
@@ -121,10 +130,10 @@
     const win = data.backend.windows;
     const mac = data.backend.mac_fallback;
     const modeLabels = {
-      windows_llm: ["Windows 语义模式", "ok"],
-      mac_fallback: ["Mac 本地备援模式", "ok"],
+      windows_llm: ["主节点语义模式", "ok"],
+      mac_fallback: ["二级备援语义模式", "ok"],
       static_fallback: ["离线静态兜底模式", "warn"],
-      strict_blocked: ["严格阻断（主节点离线）", "err"],
+      strict_blocked: ["严格阻断（双节点离线）", "err"],
     };
     const [modeText, modeVar] = modeLabels[data.effective_mode] || ["未知状态", "neutral"];
     setPill(modePill, modeText, modeVar);
@@ -151,7 +160,7 @@
       data.antigravity_plugin_present ? "ok" : "warn"
     );
 
-    renderProviderSwitches(data.provider_options || {});
+    renderProviderSwitches(data.provider_options || {}, data.privacy_rules_status || {});
   }
 
   async function runSandboxTest() {

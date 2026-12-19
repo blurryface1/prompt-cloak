@@ -10,3 +10,4 @@ __pycache__/
 .orca-*-spec.txt
 .orca-context.md
 .orca-plan.md
+epoch.stamp

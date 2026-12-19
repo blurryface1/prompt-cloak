@@ -40,9 +40,23 @@ async function withTestServer(fn) {
   const rulesPath = path.join(tmpDir, "static_rules.txt");
   fs.writeFileSync(rulesPath, "THEME:沙盒测试词\n", { encoding: "utf8", mode: 0o600 });
 
+  const magpieDir = path.join(tmpDir, "magpie-cfg");
+  fs.mkdirSync(magpieDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(magpieDir, "settings.json"),
+    JSON.stringify({ redact: true, redactPersonal: true }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(magpieDir, "plugins.json"),
+    JSON.stringify({ plugins: [{ spec: "/tmp/demo/magpie-privacy-rules" }] }),
+    "utf8"
+  );
+
   const handle = await startUiServer({
     port: 0,
     staticRulesPath: rulesPath,
+    magpieConfigDir: magpieDir,
     cliEnv: {
       PROMPT_SHIELD_CONFIG: path.join(tmpDir, "none.json"),
       PROMPT_SHIELD_VAULT_PATH: vaultPath,
@@ -157,6 +171,7 @@ test("status reports live provider options and probes both Windows and Mac endpo
     assert.equal(data.effective_mode, "static_fallback");
     assert.equal(data.provider_options.source, "magpie_live");
     assert.equal(data.provider_options.fallback_mac_llm, true);
+    assert.equal(data.privacy_rules_status.ready, true);
     assert.equal(typeof data.backend.windows.latency_ms, "number");
     assert.equal(typeof data.backend.mac_fallback.latency_ms, "number");
   });

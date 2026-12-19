@@ -196,6 +196,48 @@ function checkAntigravityPlugin() {
   ].some((p) => fs.existsSync(p));
 }
 
+function readJsonFileSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function checkMagpiePrivacyRulesStatus(magpieConfigDir) {
+  const baseDir = magpieConfigDir || path.join(os.homedir(), ".config", "magpie");
+  const settings = readJsonFileSafe(path.join(baseDir, "settings.json")) || {};
+  const pluginsDoc = readJsonFileSafe(path.join(baseDir, "plugins.json")) || {};
+  const plugins = Array.isArray(pluginsDoc.plugins) ? pluginsDoc.plugins : [];
+  const installed = plugins.some(
+    (entry) =>
+      entry &&
+      !entry.off &&
+      typeof entry.spec === "string" &&
+      entry.spec.includes("magpie-privacy-rules")
+  );
+  const redactOn = Boolean(settings.redact);
+  const redactPersonalOn = Boolean(settings.redactPersonal);
+  return {
+    plugin_installed: installed,
+    redact_on: redactOn,
+    redact_personal_on: redactPersonalOn,
+    ready: installed && redactOn && redactPersonalOn,
+  };
+}
+
+function touchPrivacyStamp() {
+  const stampPath = path.join(REPO_ROOT, "magpie-privacy-rules", "epoch.stamp");
+  try {
+    if (fs.existsSync(path.dirname(stampPath))) {
+      fs.writeFileSync(stampPath, `${Date.now()}\n`, "utf8");
+    }
+  } catch {
+    // Best-effort cache stamp bump.
+  }
+}
+
 async function resolveAuthoritativeRulesPath(ctx) {
   if (ctx.staticRulesPath) return ctx.staticRulesPath;
   const probe = await runCli(ctx.cliPath, ["validate-rules"], "", ctx.cliEnv);
@@ -231,6 +273,7 @@ async function handleStatus(ctx, reqUrl, res) {
     provider_options: providerOpts,
     effective_mode: computeEffectiveMode(parsed, providerOpts),
     antigravity_plugin_present: checkAntigravityPlugin(),
+    privacy_rules_status: checkMagpiePrivacyRulesStatus(ctx.magpieConfigDir),
   });
 }
 
@@ -400,6 +443,7 @@ async function handleStaticRulesPost(ctx, req, res) {
   const rulesPath = ctx.staticRulesPath || expandHome(parsed.static_rules_path || "");
   if (!dryRun) {
     atomicWritePrivateFile(rulesPath, body.content);
+    touchPrivacyStamp();
   }
   sendJson(res, 200, { ok: true, valid: true, saved: !dryRun, count: parsed.count ?? 0, path: rulesPath });
 }
@@ -484,6 +528,7 @@ export async function startUiServer(options = {}) {
     cliPath,
     cliEnv,
     staticRulesPath,
+    magpieConfigDir: options.magpieConfigDir || null,
     getProviderOptions: options.getProviderOptions || null,
   };
   const server = http.createServer(createRequestHandler(ctx));
