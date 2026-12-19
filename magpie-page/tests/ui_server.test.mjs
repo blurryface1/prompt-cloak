@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { startUiServer } from "../lib/ui_server.mjs";
+import { startUiServer, startUiServerWithRetry } from "../lib/ui_server.mjs";
 
 function rawHttpRequest(port, reqPath, { method = "GET", headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -363,4 +363,25 @@ test("static rules endpoint rejects invalid regex without modifying disk and ato
     assert.equal(getData.content, nextContent);
     assert.ok(getData.builtin_summary.total > 0);
   });
+});
+
+test("startWithHandoverRetry claims port after transient EADDRINUSE during Magpie restart", async () => {
+  const holder = http.createServer((_req, res) => res.end("old"));
+  await new Promise((resolve) => holder.listen(0, "127.0.0.1", resolve));
+  const port = holder.address().port;
+
+  setTimeout(() => holder.close(), 60);
+  const handle = await startUiServerWithRetry({
+    port,
+    retryDelaysMs: [40, 80, 160],
+    unrefServer: false,
+  });
+  try {
+    assert.ok(handle, "Expected server handle after handover");
+    assert.equal(handle.port, port);
+    const res = await rawHttpRequest(port, "/");
+    assert.equal(res.status, 200);
+  } finally {
+    if (handle) await handle.close();
+  }
 });

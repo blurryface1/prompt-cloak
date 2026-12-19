@@ -650,3 +650,28 @@ export async function startUiServer(options = {}) {
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
+
+export async function startUiServerWithRetry(options = {}) {
+  const delays = options.retryDelaysMs || [200, 400, 800, 1500, 2500, 4000, 6000];
+  try {
+    return await startUiServer(options);
+  } catch (err) {
+    if (!err || err.code !== "EADDRINUSE") {
+      throw err;
+    }
+  }
+  for (const delay of delays) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, delay);
+      if (options.unrefTimers && typeof timer.unref === "function") timer.unref();
+    });
+    try {
+      return await startUiServer(options);
+    } catch (err) {
+      if (!err || err.code !== "EADDRINUSE") {
+        throw err;
+      }
+    }
+  }
+  return null;
+}
