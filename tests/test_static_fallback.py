@@ -369,9 +369,11 @@ class StaticFallbackTests(unittest.TestCase):
             )
             self.assertEqual(p_st.returncode, 0, p_st.stderr)
             st_data = json.loads(p_st.stdout)
-            self.assertIsNotNone(st_data["backend"]["windows"]["latency_ms"])
-            self.assertIsNotNone(st_data["backend"]["mac_fallback"]["latency_ms"])
-            self.assertNotEqual(st_data["backend"]["mac_fallback"]["detail"], "disabled")
+            probed = st_data["backend"]["providers"]
+            self.assertGreaterEqual(len(probed), 2)
+            self.assertIsNotNone(probed[0]["latency_ms"])
+            self.assertIsNotNone(probed[1]["latency_ms"])
+            self.assertNotEqual(probed[1]["detail"], "disabled")
 
 
 if __name__ == "__main__":

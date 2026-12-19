@@ -185,12 +185,9 @@ function parseJsonOutput(stdout) {
   }
 }
 
-function computeEffectiveMode(statusData, providerOpts) {
-  const winOk = Boolean(statusData?.backend?.windows?.ok);
-  const macOk = Boolean(statusData?.backend?.mac_fallback?.ok);
-  if (winOk) return "windows_llm";
-  if (providerOpts?.fallback_mac_llm && macOk) return "mac_fallback";
-  if (providerOpts?.strict_fail_closed) return "strict_blocked";
+function computeEffectiveMode(statusData) {
+  if (statusData?.backend?.active_provider_id) return "provider_active";
+  if (statusData?.offline_mode === "strict_fail_closed") return "strict_blocked";
   return "static_fallback";
 }
 
@@ -314,25 +311,55 @@ async function handleStatus(ctx, reqUrl, res) {
     sendJson(res, 502, { ok: false, error: "Unable to parse prompt-shield status output" });
     return;
   }
-  const liveOpts = ctx.getProviderOptions ? ctx.getProviderOptions() : null;
-  const providerOpts = liveOpts || {
-    strict_fail_closed: parsed.offline_mode === "strict_fail_closed",
-    fallback_mac_llm: Boolean(parsed.backend?.mac_fallback?.enabled),
-    strict_blacklist: true,
-    source: "cli_default",
-  };
+  const providers = Array.isArray(parsed.backend?.providers) ? parsed.backend.providers : [];
   sendJson(res, 200, {
     ok: true,
     namespace: parsed.namespace,
+    offline_mode: parsed.offline_mode,
+    health_timeout_s: parsed.health_timeout_s,
+    strict_blacklist: parsed.strict_blacklist,
     mapping_count: parsed.mapping_count,
     rules_epoch: parsed.rules_epoch,
     static_rules_path: parsed.static_rules_path,
     backend: parsed.backend,
-    provider_options: providerOpts,
-    effective_mode: computeEffectiveMode(parsed, providerOpts),
+    providers,
+    active_provider_id: parsed.backend?.active_provider_id || null,
+    effective_mode: computeEffectiveMode(parsed),
     antigravity_plugin_present: checkAntigravityPlugin(),
     privacy_rules_status: checkMagpiePrivacyRulesStatus(ctx.magpieConfigDir),
   });
+}
+
+async function handleProvidersGet(ctx, res) {
+  const result = await runCli(ctx.cliPath, ["config", "get"], null, ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (result.code !== 0 || !parsed || !parsed.ok) {
+    sendJson(res, 502, { ok: false, error: "Failed to read detector providers configuration" });
+    return;
+  }
+  sendJson(res, 200, parsed);
+}
+
+async function handleProvidersPost(ctx, req, res) {
+  const body = await readJsonBody(req);
+  const payload = {};
+  if ("providers" in body) payload.providers = body.providers;
+  if ("offline_mode" in body) payload.offline_mode = body.offline_mode;
+  if ("health_timeout_s" in body) payload.health_timeout_s = body.health_timeout_s;
+  if ("strict_blacklist" in body) payload.strict_blacklist = body.strict_blacklist;
+
+  const result = await runCli(ctx.cliPath, ["config", "set"], JSON.stringify(payload), ctx.cliEnv);
+  const parsed = parseJsonOutput(result.stdout);
+  if (!parsed) {
+    sendJson(res, 502, { ok: false, error: "Failed to update providers configuration" });
+    return;
+  }
+  if (!parsed.ok) {
+    sendJson(res, result.code === 2 || result.code === 4 ? 400 : 500, parsed);
+    return;
+  }
+  touchPrivacyStamp();
+  sendJson(res, 200, parsed);
 }
 
 async function handleTestSanitize(ctx, req, res) {
@@ -341,27 +368,13 @@ async function handleTestSanitize(ctx, req, res) {
     sendJson(res, 400, { ok: false, error: "Missing text string" });
     return;
   }
-  const liveOpts = ctx.getProviderOptions ? ctx.getProviderOptions() : null;
   const payload = {
     text: body.text,
     namespace: typeof body.namespace === "string" && body.namespace.trim() ? body.namespace.trim() : "default",
     sandbox_only: true,
   };
-  if (typeof body.offline_mode === "string") {
-    payload.offline_mode = body.offline_mode;
-  } else if (liveOpts) {
-    payload.offline_mode = liveOpts.strict_fail_closed ? "strict_fail_closed" : "static_fallback";
-  }
-  if (typeof body.fallback_mac_llm === "boolean") {
-    payload.fallback_mac_llm = body.fallback_mac_llm;
-  } else if (liveOpts) {
-    payload.fallback_mac_llm = Boolean(liveOpts.fallback_mac_llm);
-  }
-  if (typeof body.strict_blacklist === "boolean") {
-    payload.strict_blacklist = body.strict_blacklist;
-  } else if (liveOpts) {
-    payload.strict_blacklist = liveOpts.strict_blacklist !== false;
-  }
+  if (typeof body.offline_mode === "string") payload.offline_mode = body.offline_mode;
+  if (typeof body.strict_blacklist === "boolean") payload.strict_blacklist = body.strict_blacklist;
 
   const result = await runCli(ctx.cliPath, ["test-sanitize"], JSON.stringify(payload), ctx.cliEnv);
   const parsed = parseJsonOutput(result.stdout);
@@ -529,6 +542,8 @@ async function dispatchApi(ctx, req, reqUrl, res) {
   const key = `${req.method} ${reqUrl.pathname}`;
   const routes = {
     "GET /api/status": () => handleStatus(ctx, reqUrl, res),
+    "GET /api/providers": () => handleProvidersGet(ctx, res),
+    "POST /api/providers": () => handleProvidersPost(ctx, req, res),
     "POST /api/privacy-toggle": () => handlePrivacyToggle(ctx, req, res),
     "POST /api/test-sanitize": () => handleTestSanitize(ctx, req, res),
     "GET /api/vault": () => handleVaultList(ctx, reqUrl, res),

@@ -468,6 +468,79 @@ body {
   text-align: right;
 }
 
+.col-prio {
+  width: 72px;
+}
+
+.col-provider-actions {
+  width: 270px;
+  text-align: right;
+}
+
+.head-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.select-compact {
+  width: auto;
+  min-width: 210px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.btn-compact {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.editor-box {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.editor-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.editor-grid .span-2 {
+  grid-column: span 2;
+}
+
+.editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.provider-title {
+  font-weight: 600;
+}
+
+.provider-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.row-disabled {
+  opacity: 0.58;
+}
+
 .row-actions {
   display: flex;
   justify-content: flex-end;

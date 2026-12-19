@@ -13,7 +13,7 @@ import tempfile
 import time
 from typing import List, Optional
 
-from .config import ShieldConfig, VALID_OFFLINE_MODES, load_config
+from .config import ShieldConfig, VALID_OFFLINE_MODES, load_config, save_config_updates
 from .engine import RedactionEngine, ResidualSensitiveError, TOKEN_PATTERN
 from .llm_backend import BackendError, LocalLLMBackend
 from .static_rules import builtin_rules_summary, validate_rules_text
@@ -37,9 +37,12 @@ def _cmd_status(config: ShieldConfig, args: argparse.Namespace) -> int:
         backend_info = backend.health_summary(probe_all=bool(getattr(args, "probe_all", False)))
         summary = {
             "upstream_magpie": config.upstream_magpie_url,
+            "config_path": config.config_path,
             "vault_path": str(vault.db_path),
             "namespace": ns,
             "offline_mode": config.offline_mode,
+            "health_timeout_s": config.health_timeout_s,
+            "strict_blacklist": config.strict_blacklist,
             "static_rules_path": config.static_rules_path,
             "mapping_count": count,
             "rules_epoch": epoch,
@@ -49,6 +52,63 @@ def _cmd_status(config: ShieldConfig, args: argparse.Namespace) -> int:
         return 0 if (backend_info["ready"] or config.offline_mode == "static_fallback") else 1
     finally:
         vault.close()
+
+
+def _cmd_config(config: ShieldConfig, args: argparse.Namespace) -> int:
+    """Read or atomically update detector providers and offline fallback policy."""
+    if args.config_action == "get":
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "config_path": config.config_path,
+                    "offline_mode": config.offline_mode,
+                    "health_timeout_s": config.health_timeout_s,
+                    "strict_blacklist": config.strict_blacklist,
+                    "providers": [p.to_dict() for p in config.effective_providers()],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except json.JSONDecodeError:
+        print(json.dumps({"ok": False, "error": "Invalid JSON stdin"}, ensure_ascii=False))
+        return 2
+    if not isinstance(payload, dict):
+        print(json.dumps({"ok": False, "error": "Payload must be a JSON object"}, ensure_ascii=False))
+        return 2
+
+    try:
+        updated = save_config_updates(
+            Path(config.config_path),
+            providers=payload.get("providers") if "providers" in payload else None,
+            offline_mode=payload.get("offline_mode") if "offline_mode" in payload else None,
+            health_timeout_s=payload.get("health_timeout_s") if "health_timeout_s" in payload else None,
+            strict_blacklist=payload.get("strict_blacklist") if "strict_blacklist" in payload else None,
+        )
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        return 4
+
+    _touch_privacy_stamp(updated)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "config_path": updated.config_path,
+                "offline_mode": updated.offline_mode,
+                "health_timeout_s": updated.health_timeout_s,
+                "strict_blacklist": updated.strict_blacklist,
+                "providers": [p.to_dict() for p in updated.effective_providers()],
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
 
 
 def _cmd_sanitize(config: ShieldConfig, args: argparse.Namespace) -> int:
@@ -451,9 +511,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", help="Optional path to config.json")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_status = sub.add_parser("status", help="Inspect backend, offline fallback mode, and vault health")
+    p_status = sub.add_parser("status", help="Inspect detector providers, offline policy, and vault health")
     p_status.add_argument("--namespace", help="Vault namespace")
-    p_status.add_argument("--probe-all", action="store_true", help="Probe both Windows and Mac endpoints")
+    p_status.add_argument("--probe-all", action="store_true", help="Probe all configured providers including disabled")
+
+    p_cfg = sub.add_parser("config", help="Read or update detector providers and offline fallback settings")
+    c_sub = p_cfg.add_subparsers(dest="config_action", required=True)
+    c_sub.add_parser("get", help="Print effective providers and fallback settings as JSON")
+    c_sub.add_parser("set", help="Validate and atomically save providers/offline_mode from JSON stdin")
 
     p_san = sub.add_parser("sanitize", help="Sanitize text from argument or stdin")
     p_san.add_argument("text", nargs="?", help="Input text (reads stdin if omitted)")
@@ -498,6 +563,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     handlers = {
         "status": _cmd_status,
+        "config": _cmd_config,
         "sanitize": _cmd_sanitize,
         "sanitize-json": _cmd_sanitize_json,
         "test-sanitize": _cmd_test_sanitize,

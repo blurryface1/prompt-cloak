@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!--SHIELD_META_TOKEN-->
-  <title>脱敏盾牌 · Prompt Shield</title>
+  <title>脱敏盾牌 · Prompt Cloak</title>
   <link rel="stylesheet" href="./app.css">
 </head>
 <body>
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <img class="brand-icon" src="./icon.svg" alt="Prompt Shield">
+        <img class="brand-icon" src="./icon.svg" alt="Prompt Cloak">
         <div>
-          <h1 class="brand-title">脱敏盾牌 <span class="brand-sub">Prompt Shield</span></h1>
-          <p class="brand-desc">本地语义预脱敏 · 离线静态兜底 · 密码本与规则控制台</p>
+          <h1 class="brand-title">脱敏盾牌 <span class="brand-sub">Prompt Cloak</span></h1>
+          <p class="brand-desc">静态规则过滤 · 多渠道大模型故障转移 · 密码本与规则控制台</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -24,7 +24,7 @@
     </header>
 
     <nav class="tabs" role="tablist" aria-label="控制台功能区">
-      <button class="tab is-active" data-tab="overview" role="tab" aria-selected="true" type="button">节点总览</button>
+      <button class="tab is-active" data-tab="overview" role="tab" aria-selected="true" type="button">检测渠道与总览</button>
       <button class="tab" data-tab="sandbox" role="tab" aria-selected="false" type="button">在线沙盒试跑</button>
       <button class="tab" data-tab="vault" role="tab" aria-selected="false" type="button">密码本词条</button>
       <button class="tab" data-tab="rules" role="tab" aria-selected="false" type="button">静态兜底规则</button>
@@ -35,20 +35,20 @@
         <div class="card-grid">
           <article class="card">
             <div class="card-head">
-              <span class="card-label">Windows 主节点</span>
-              <span id="win-badge" class="pill pill-neutral">探测中</span>
+              <span class="card-label">当前生效检测引擎</span>
+              <span id="active-provider-badge" class="pill pill-neutral">探测中</span>
             </div>
-            <div id="win-model" class="metric-main">—</div>
-            <div id="win-meta" class="metric-sub">等待探测…</div>
+            <div id="active-provider-name" class="metric-main">—</div>
+            <div id="active-provider-meta" class="metric-sub">按优先级自动故障转移</div>
           </article>
 
           <article class="card">
             <div class="card-head">
-              <span class="card-label">二级语义备援节点</span>
-              <span id="mac-badge" class="pill pill-neutral">探测中</span>
+              <span class="card-label">Magpie 全局无感脱敏</span>
+              <button id="btn-privacy-toggle" class="btn btn-secondary btn-compact" type="button" disabled>检查中…</button>
             </div>
-            <div id="mac-model" class="metric-main">—</div>
-            <div id="mac-meta" class="metric-sub">等待探测…</div>
+            <div id="privacy-state-main" class="metric-main">—</div>
+            <div id="privacy-state-meta" class="metric-sub">与 Privacy &amp; Security 实时双向同步</div>
           </article>
 
           <article class="card">
@@ -57,20 +57,83 @@
               <span id="vault-epoch-badge" class="pill pill-neutral">epoch —</span>
             </div>
             <div id="vault-count" class="metric-main">0 条</div>
-            <div id="vault-meta" class="metric-sub">与 Antigravity / Magpie 实时共享</div>
+            <div id="vault-meta" class="metric-sub">
+              <span id="agy-badge" class="pill pill-neutral">Antigravity 检查中</span>
+            </div>
           </article>
         </div>
+
+        <div id="overview-feedback" class="alert hidden"></div>
 
         <article class="card section-card">
           <div class="section-head">
             <div>
-              <h2>全局无感脱敏控制与策略状态</h2>
-              <p class="hint">可直接在此一键开启或暂停 <strong>脱敏斗篷</strong> 全局规则包，与 Magpie <strong>Settings → Privacy &amp; Security</strong> 实时双向同步（暂停时不影响 Magpie 原有密钥脱敏）。</p>
+              <h2>大模型检测渠道链（按优先级自动故障转移）</h2>
+              <p class="hint">按 <strong>#1 → #2 → #3</strong> 顺序依次检测；某渠道离线、超时或返回异常时自动冷却并无缝切换下一个。配置保存后热重载生效。</p>
             </div>
-            <span id="agy-badge" class="pill pill-neutral">Antigravity 插件检查中</span>
+            <div class="head-controls">
+              <select id="offline-mode-select" class="select select-compact" aria-label="全部渠道离线策略">
+                <option value="static_fallback">全部离线时：静态规则兜底</option>
+                <option value="strict_fail_closed">全部离线时：严格阻断 (Fail-Closed)</option>
+              </select>
+              <button id="btn-show-add-provider" class="btn btn-primary" type="button">+ 新增渠道</button>
+            </div>
           </div>
-          <div id="overview-feedback" class="alert hidden"></div>
-          <div class="switch-grid" id="provider-switches"></div>
+
+          <div id="provider-editor" class="editor-box hidden">
+            <div class="editor-title" id="provider-editor-title">新增检测渠道</div>
+            <div class="editor-grid">
+              <div>
+                <label class="field-label" for="prov-name">渠道名称</label>
+                <input id="prov-name" class="input" type="text" placeholder="例如：GPU 本地 8B / NAS ONNX / Ollama">
+              </div>
+              <div>
+                <label class="field-label" for="prov-model">模型 ID</label>
+                <input id="prov-model" class="input mono" type="text" placeholder="例如：qwen3-vl-8b 或 bge-small-zh-v1.5-onnx-int8">
+              </div>
+              <div class="span-2">
+                <label class="field-label" for="prov-url">OpenAI 兼容 Base URL</label>
+                <input id="prov-url" class="input mono" type="text" placeholder="例如：http://127.0.0.1:8080/v1">
+              </div>
+              <div>
+                <label class="field-label" for="prov-key-env">API Key 环境变量名（可选，勿填明文密钥）</label>
+                <input id="prov-key-env" class="input mono" type="text" placeholder="例如：LOCAL_LLM_API_KEY">
+              </div>
+              <div>
+                <label class="field-label" for="prov-secrets-bin">Secrets 工具路径（可选）</label>
+                <input id="prov-secrets-bin" class="input mono" type="text" placeholder="留空表示只读环境变量或免鉴权">
+              </div>
+              <div>
+                <label class="field-label" for="prov-timeout">单渠道超时秒数（可选）</label>
+                <input id="prov-timeout" class="input mono" type="number" min="1" max="600" step="1" placeholder="留空使用默认">
+              </div>
+              <div>
+                <label class="field-label" for="prov-id">渠道 ID（自动生成，可微调）</label>
+                <input id="prov-id" class="input mono" type="text" placeholder="仅小写字母、数字、-、_">
+              </div>
+            </div>
+            <div class="editor-actions">
+              <button id="btn-cancel-provider" class="btn btn-secondary" type="button">取消</button>
+              <button id="btn-save-provider" class="btn btn-primary" type="button">保存渠道</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-prio">优先级</th>
+                  <th>渠道名称与模型</th>
+                  <th>接口地址</th>
+                  <th>实时状态</th>
+                  <th class="col-provider-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody id="providers-tbody">
+                <tr><td colspan="5" class="empty-cell">正在加载检测渠道…</td></tr>
+              </tbody>
+            </table>
+          </div>
         </article>
       </section>
 
@@ -89,10 +152,10 @@
 
           <div class="toolbar">
             <div class="toolbar-group">
-              <label class="inline-label" for="sandbox-mode">离线策略</label>
+              <label class="inline-label" for="sandbox-mode">全部渠道离线策略</label>
               <select id="sandbox-mode" class="select">
-                <option value="static_fallback">离线自动静态兜底（默认）</option>
-                <option value="strict_fail_closed">Windows 离线即严格阻断</option>
+                <option value="static_fallback">自动降级静态规则兜底（默认）</option>
+                <option value="strict_fail_closed">无可用渠道时严格阻断</option>
               </select>
             </div>
             <button id="btn-run-sandbox" class="btn btn-primary" type="button">运行沙盒试跑</button>
@@ -186,7 +249,7 @@
           <div class="section-head">
             <div>
               <h2>静态兜底规则编辑器</h2>
-              <p class="hint">当 Windows 节点未开机时生效。每行一条，支持 <code>分类:关键字</code>、<code>分类:re:正则表达式</code> 与 <code># 注释</code>。</p>
+              <p class="hint">不配大模型渠道、或全部渠道离线时自动生效。每行一条，支持 <code>分类:关键字</code>、<code>分类:re:正则表达式</code> 与 <code># 注释</code>。</p>
             </div>
             <span id="rules-count-pill" class="pill pill-neutral">加载中</span>
           </div>

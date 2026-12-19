@@ -53,6 +53,34 @@ async function withTestServer(fn) {
     "utf8"
   );
 
+  const cfgPath = path.join(tmpDir, "config.json");
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      offline_mode: "static_fallback",
+      health_timeout_s: 0.2,
+      providers: [
+        {
+          id: "prov-a",
+          name: "Provider A",
+          base_url: "http://127.0.0.1:9/v1",
+          model: "model-a",
+          enabled: true,
+          priority: 10,
+        },
+        {
+          id: "prov-b",
+          name: "Provider B",
+          base_url: "http://127.0.0.1:9/v1",
+          model: "model-b",
+          enabled: false,
+          priority: 20,
+        },
+      ],
+    }),
+    { encoding: "utf8", mode: 0o600 }
+  );
+
   const handle = await startUiServer({
     port: 0,
     staticRulesPath: rulesPath,
@@ -69,24 +97,16 @@ async function withTestServer(fn) {
       fs.writeFileSync(settingsPath, JSON.stringify(current), "utf8");
     },
     cliEnv: {
-      PROMPT_SHIELD_CONFIG: path.join(tmpDir, "none.json"),
+      PROMPT_SHIELD_CONFIG: cfgPath,
       PROMPT_SHIELD_VAULT_PATH: vaultPath,
       PROMPT_SHIELD_STATIC_RULES: rulesPath,
-      PROMPT_SHIELD_WIN_LLM_URL: "http://127.0.0.1:9/v1",
-      PROMPT_SHIELD_MAC_LLM_URL: "http://127.0.0.1:9/v1",
       PROMPT_SHIELD_HEALTH_TIMEOUT: "0.2",
       PROMPT_SHIELD_LLM_API_KEY: "test-dummy-key",
     },
-    getProviderOptions: () => ({
-      strict_fail_closed: false,
-      fallback_mac_llm: true,
-      strict_blacklist: true,
-      source: "magpie_live",
-    }),
   });
 
   try {
-    await fn({ handle, tmpDir, vaultPath, rulesPath });
+    await fn({ handle, tmpDir, vaultPath, rulesPath, cfgPath });
   } finally {
     await handle.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -179,8 +199,8 @@ test("security headers, meta token injection, and Host/Origin/Token enforcement"
   });
 });
 
-test("status reports live provider options and probes both Windows and Mac endpoints", async () => {
-  await withTestServer(async ({ handle }) => {
+test("status reports generic providers array, probes all endpoints, and toggles privacy", async () => {
+  await withTestServer(async ({ handle, cfgPath }) => {
     const res = await rawHttpRequest(handle.port, "/api/status", {
       headers: { "X-Shield-UI-Token": handle.uiToken },
     });
@@ -188,12 +208,67 @@ test("status reports live provider options and probes both Windows and Mac endpo
     const data = JSON.parse(res.text);
     assert.equal(data.ok, true);
     assert.equal(data.effective_mode, "static_fallback");
-    assert.equal(data.provider_options.source, "magpie_live");
-    assert.equal(data.provider_options.fallback_mac_llm, true);
     assert.equal(data.privacy_rules_status.ready, true);
     assert.equal(data.privacy_rules_status.category_on, true);
-    assert.equal(typeof data.backend.windows.latency_ms, "number");
-    assert.equal(typeof data.backend.mac_fallback.latency_ms, "number");
+    assert.equal(data.providers.length, 2);
+    assert.equal(data.providers[0].id, "prov-a");
+    assert.equal(typeof data.providers[0].latency_ms, "number");
+    assert.equal(typeof data.providers[1].latency_ms, "number");
+
+    // GET & POST /api/providers CRUD, priority reorder, and plaintext key rejection
+    const badProv = await rawHttpRequest(handle.port, "/api/providers", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Shield-UI-Token": handle.uiToken,
+      },
+      body: JSON.stringify({
+        providers: [
+          {
+            id: "bad",
+            name: "Bad",
+            base_url: "http://127.0.0.1:8080/v1",
+            model: "m",
+            api_key_env: "sk-plaintext-not-allowed",
+          },
+        ],
+      }),
+    });
+    assert.equal(badProv.status, 400);
+
+    const reorderRes = await rawHttpRequest(handle.port, "/api/providers", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Shield-UI-Token": handle.uiToken,
+      },
+      body: JSON.stringify({
+        offline_mode: "strict_fail_closed",
+        providers: [
+          {
+            id: "prov-b",
+            name: "Provider B",
+            base_url: "http://127.0.0.1:8082/v1",
+            model: "model-b",
+            enabled: true,
+            priority: 10,
+          },
+          {
+            id: "prov-a",
+            name: "Provider A",
+            base_url: "http://127.0.0.1:8080/v1",
+            model: "model-a",
+            enabled: true,
+            priority: 20,
+          },
+        ],
+      }),
+    });
+    assert.equal(reorderRes.status, 200);
+    const reordered = JSON.parse(reorderRes.text);
+    assert.equal(reordered.providers[0].id, "prov-b");
+    assert.equal(reordered.offline_mode, "strict_fail_closed");
+    assert.equal(fs.statSync(cfgPath).mode & 0o777, 0o600);
 
     // Bidirectional privacy toggle pauses only prompt-cloak-privacy without disabling global redact
     const offRes = await rawHttpRequest(handle.port, "/api/privacy-toggle", {

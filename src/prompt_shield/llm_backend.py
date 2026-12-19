@@ -1,8 +1,9 @@
-"""Local LLM backend router for Windows GPU node and optional Mac fallback."""
+"""Priority-ordered multi-provider failover router for local semantic redaction."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import http.client
 import json
 import os
 import subprocess
@@ -12,25 +13,25 @@ from typing import Any, Dict, List, Optional, Tuple
 import urllib.error
 import urllib.request
 
-from .config import ShieldConfig
+from .config import DetectorProvider, ShieldConfig
 from .vault import VALID_CATEGORIES, normalize_category
 
 
 class BackendError(RuntimeError):
-    """Base error for local LLM redaction backend failures."""
+    """Base error for detector backend failures."""
 
 
 class BackendUnavailableError(BackendError):
-    """Raised when no healthy local LLM backend is reachable."""
+    """Raised when no enabled detector provider is reachable or all fail over."""
 
 
 class BackendResponseError(BackendError):
-    """Raised when the local LLM returns malformed or schema-violating output."""
+    """Raised when a detector provider returns malformed or schema-violating output."""
 
 
 @dataclass(frozen=True)
 class DetectedSpan:
-    """Sensitive span candidate extracted by the local LLM."""
+    """Sensitive span candidate extracted by a detector provider."""
 
     span: str
     category: str
@@ -38,12 +39,14 @@ class DetectedSpan:
 
 @dataclass(frozen=True)
 class EndpointTarget:
-    """Resolved local OpenAI-compatible backend endpoint."""
+    """Resolved OpenAI-compatible detector endpoint."""
 
+    id: str
     name: str
     base_url: str
     model: str
     api_key: Optional[str]
+    timeout_s: float
 
 
 DETECTOR_SYSTEM_PROMPT = (
@@ -89,52 +92,106 @@ FINDINGS_JSON_SCHEMA: Dict[str, Any] = {
 }
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Disable HTTP redirects to prevent cross-protocol or unexpected host redirection."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise urllib.error.HTTPError(req.full_url, code, f"Redirect blocked ({code})", headers, fp)
+
+
+_HTTP_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
 class LocalLLMBackend:
-    """Serialized OpenAI-compatible local LLM detector with Windows primary and Mac fallback."""
+    """Priority-ordered failover detector router with per-provider locks and cooldown TTL."""
 
-    def __init__(self, config: ShieldConfig) -> None:
+    def __init__(self, config: ShieldConfig, cooldown_s: Optional[float] = None) -> None:
         self._config = config
-        self._gpu_lock = threading.Lock()
-        self._key_lock = threading.Lock()
-        self._cached_win_key: Optional[str] = None
-        self._win_down_until: float = 0.0
-        self._win_down_detail: str = "unreachable"
+        self._cooldown_s = config.cooldown_s if cooldown_s is None else float(cooldown_s)
+        self._state_lock = threading.Lock()
+        self._provider_locks: Dict[str, threading.Lock] = {}
+        self._cached_keys: Dict[Tuple[str, str], str] = {}
+        self._down_until: Dict[str, float] = {}
+        self._down_detail: Dict[str, str] = {}
 
-    def _load_windows_api_key(self) -> Optional[str]:
-        env_key = os.environ.get(self._config.windows_api_key_secret, "").strip()
-        if env_key:
-            return env_key
-        if not self._config.secrets_bin:
+    def _lock_for(self, provider_id: str) -> threading.Lock:
+        with self._state_lock:
+            lock = self._provider_locks.get(provider_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._provider_locks[provider_id] = lock
+            return lock
+
+    def _mark_down(self, provider_id: str, detail: str) -> None:
+        if self._cooldown_s <= 0:
+            return
+        with self._state_lock:
+            self._down_until[provider_id] = time.monotonic() + self._cooldown_s
+            self._down_detail[provider_id] = detail
+
+    def _clear_down(self, provider_id: str) -> None:
+        with self._state_lock:
+            self._down_until.pop(provider_id, None)
+            self._down_detail.pop(provider_id, None)
+
+    def _cooldown_reason(self, provider_id: str) -> Optional[str]:
+        with self._state_lock:
+            until = self._down_until.get(provider_id, 0.0)
+            if time.monotonic() < until:
+                return self._down_detail.get(provider_id, "cooldown")
             return None
-        with self._key_lock:
-            if self._cached_win_key:
-                return self._cached_win_key
-            try:
-                proc = subprocess.run(
-                    [self._config.secrets_bin, "get", self._config.windows_api_key_secret],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=True,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise BackendUnavailableError(
-                    "Unable to resolve local LLM API key from secrets helper"
-                ) from exc
-            token = proc.stdout.strip()
-            if not token:
-                raise BackendUnavailableError("Empty local LLM API key from secrets helper")
-            self._cached_win_key = token
-            return token
 
-    def probe_endpoint(self, base_url: str, api_key: Optional[str]) -> Tuple[bool, str]:
+    def _resolve_api_key(self, provider: DetectorProvider) -> Optional[str]:
+        key_env = provider.api_key_env
+        if key_env:
+            env_val = os.environ.get(key_env, "").strip()
+            if env_val:
+                return env_val
+        if not provider.secrets_bin or not key_env:
+            return None
+
+        cache_key = (provider.secrets_bin, key_env)
+        with self._state_lock:
+            cached = self._cached_keys.get(cache_key)
+            if cached:
+                return cached
+        try:
+            proc = subprocess.run(
+                [provider.secrets_bin, "get", key_env],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise BackendUnavailableError(
+                f"Unable to resolve API key {key_env} from secrets helper"
+            ) from exc
+        token = proc.stdout.strip()
+        if not token:
+            raise BackendUnavailableError(f"Empty API key {key_env} from secrets helper")
+        with self._state_lock:
+            self._cached_keys[cache_key] = token
+        return token
+
+    def probe_endpoint(
+        self,
+        base_url: str,
+        api_key: Optional[str],
+        timeout_override_s: Optional[float] = None,
+    ) -> Tuple[bool, str]:
         """Check whether an OpenAI-compatible /models endpoint responds within health timeout."""
         headers = {"Accept": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         req = urllib.request.Request(f"{base_url}/models", headers=headers, method="GET")
+        timeout = (
+            min(self._config.health_timeout_s, timeout_override_s)
+            if timeout_override_s is not None
+            else self._config.health_timeout_s
+        )
         try:
-            with urllib.request.urlopen(req, timeout=self._config.health_timeout_s) as resp:
+            with _HTTP_OPENER.open(req, timeout=max(0.1, timeout)) as resp:
                 if 200 <= resp.status < 300:
                     return True, "ok"
                 return False, f"http_{resp.status}"
@@ -142,116 +199,154 @@ class LocalLLMBackend:
             code = exc.code
             exc.close()
             return False, f"http_{code}"
-        except (OSError, urllib.error.URLError) as exc:
+        except (OSError, urllib.error.URLError, ValueError, http.client.HTTPException) as exc:
             return False, type(exc).__name__
 
-    def _probe_with_latency(
-        self, base_url: str, api_key: Optional[str]
-    ) -> Tuple[bool, str, int]:
+    def _probe_provider(self, provider: DetectorProvider) -> Dict[str, Any]:
+        ok = False
+        detail = "disabled"
+        latency_ms: Optional[int] = None
         started = time.monotonic()
-        ok, detail = self.probe_endpoint(base_url, api_key)
-        elapsed_ms = int(round((time.monotonic() - started) * 1000))
-        return ok, detail, elapsed_ms
-
-    def health_summary(self, probe_all: bool = False) -> Dict[str, Any]:
-        """Return connectivity summary for primary Windows node and optional Mac fallback."""
-        win_ok = False
-        win_detail = "secret_unavailable"
-        win_ms: Optional[int] = None
         try:
-            win_key = self._load_windows_api_key()
-            win_ok, win_detail, win_ms = self._probe_with_latency(
-                self._config.windows_llm_url, win_key
-            )
+            api_key = self._resolve_api_key(provider)
+            ok, detail = self.probe_endpoint(provider.base_url, api_key)
+            latency_ms = int(round((time.monotonic() - started) * 1000))
         except BackendUnavailableError as exc:
-            win_detail = str(exc)
-
-        mac_ok = False
-        mac_detail = "disabled"
-        mac_ms: Optional[int] = None
-        if self._config.fallback_mac_llm or probe_all:
-            mac_ok, mac_detail, mac_ms = self._probe_with_latency(
-                self._config.mac_llm_url, "local"
-            )
-
+            detail = str(exc)
+            latency_ms = int(round((time.monotonic() - started) * 1000))
         return {
-            "windows": {
-                "url": self._config.windows_llm_url,
-                "model": self._config.windows_model,
-                "ok": win_ok,
-                "detail": win_detail,
-                "latency_ms": win_ms,
-            },
-            "mac_fallback": {
-                "enabled": self._config.fallback_mac_llm,
-                "url": self._config.mac_llm_url,
-                "model": self._config.mac_model,
-                "ok": mac_ok,
-                "detail": mac_detail,
-                "latency_ms": mac_ms,
-            },
-            "ready": win_ok or (self._config.fallback_mac_llm and mac_ok),
+            "id": provider.id,
+            "name": provider.name,
+            "base_url": provider.base_url,
+            "url": provider.base_url,
+            "model": provider.model,
+            "enabled": provider.enabled,
+            "priority": provider.priority,
+            "ok": ok,
+            "detail": detail,
+            "latency_ms": latency_ms,
         }
 
-    def _select_target(self) -> EndpointTarget:
-        win_err = "unreachable"
-        now = time.monotonic()
-        if now < self._win_down_until:
-            win_err = self._win_down_detail
-        else:
-            try:
-                win_key = self._load_windows_api_key()
-                win_ok, win_err = self.probe_endpoint(self._config.windows_llm_url, win_key)
-                if win_ok:
-                    self._win_down_until = 0.0
-                    return EndpointTarget(
-                        name="windows",
-                        base_url=self._config.windows_llm_url,
-                        model=self._config.windows_model,
-                        api_key=win_key,
-                    )
-                self._win_down_until = time.monotonic() + 15.0
-                self._win_down_detail = win_err
-            except BackendUnavailableError as exc:
-                win_err = str(exc)
-                self._win_down_until = time.monotonic() + 15.0
-                self._win_down_detail = win_err
+    def health_summary(self, probe_all: bool = False) -> Dict[str, Any]:
+        """Return connectivity summary across all configured providers ordered by priority."""
+        providers = self._config.effective_providers()
+        results: List[Dict[str, Any]] = []
+        active_provider_id: Optional[str] = None
 
-        if self._config.fallback_mac_llm:
-            mac_ok, mac_err = self.probe_endpoint(self._config.mac_llm_url, "local")
-            if mac_ok:
-                return EndpointTarget(
-                    name="mac_fallback",
-                    base_url=self._config.mac_llm_url,
-                    model=self._config.mac_model,
-                    api_key="local",
-                )
-            raise BackendUnavailableError(
-                f"Windows backend unavailable ({win_err}) and Mac fallback unavailable ({mac_err})"
-            )
+        for provider in providers:
+            if provider.enabled or probe_all:
+                entry = self._probe_provider(provider)
+            else:
+                entry = {
+                    "id": provider.id,
+                    "name": provider.name,
+                    "base_url": provider.base_url,
+                    "url": provider.base_url,
+                    "model": provider.model,
+                    "enabled": False,
+                    "priority": provider.priority,
+                    "ok": False,
+                    "detail": "disabled",
+                    "latency_ms": None,
+                }
+            results.append(entry)
+            if provider.enabled and entry["ok"] and active_provider_id is None:
+                active_provider_id = provider.id
 
-        raise BackendUnavailableError(
-            f"Windows local LLM unavailable ({win_err}); start Windows vlm-node or enable fallback"
-        )
+        return {
+            "providers": results,
+            "active_provider_id": active_provider_id,
+            "ready": active_provider_id is not None,
+        }
 
     def detect_sensitive_spans(
         self, text: str, timeout_override_s: Optional[float] = None
     ) -> Tuple[List[DetectedSpan], str]:
-        """Invoke the active local LLM under the single-GPU FIFO lock to detect sensitive spans."""
+        """Attempt enabled providers in priority order with automatic failover and cooldown."""
         if not text.strip():
             return [], "skipped"
-        with self._gpu_lock:
-            target = self._select_target()
-            raw_reply = self._request_completion(target, text, timeout_override_s=timeout_override_s)
-            spans = self._parse_findings(raw_reply)
-            return spans, target.name
 
-    def _request_completion(
+        enabled_providers = [p for p in self._config.effective_providers() if p.enabled]
+        if not enabled_providers:
+            raise BackendUnavailableError("No enabled detector providers configured")
+
+        deadline = (
+            time.monotonic() + timeout_override_s if timeout_override_s is not None else None
+        )
+        failures: List[str] = []
+
+        for provider in enabled_providers:
+            if deadline is not None and (deadline - time.monotonic()) <= 0.2:
+                failures.append(f"{provider.id}:deadline_exhausted")
+                break
+
+            cooldown = self._cooldown_reason(provider.id)
+            if cooldown is not None:
+                failures.append(f"{provider.id}:cooldown({cooldown})")
+                continue
+
+            spans, err = self._try_provider(provider, text, deadline)
+            if err is None:
+                self._clear_down(provider.id)
+                return spans, provider.id
+
+            self._mark_down(provider.id, err)
+            failures.append(f"{provider.id}:{err}")
+
+        summary = "; ".join(failures) if failures else "no_providers"
+        raise BackendUnavailableError(f"All detector providers unavailable ({summary})")
+
+    def _try_provider(
         self,
-        target: EndpointTarget,
+        provider: DetectorProvider,
         text: str,
-        timeout_override_s: Optional[float] = None,
-    ) -> str:
+        deadline: Optional[float],
+    ) -> Tuple[List[DetectedSpan], Optional[str]]:
+        try:
+            api_key = self._resolve_api_key(provider)
+        except BackendUnavailableError as exc:
+            return [], str(exc)
+
+        probe_budget: Optional[float] = None
+        if deadline is not None:
+            rem_before = deadline - time.monotonic()
+            if rem_before <= 0.2:
+                return [], "deadline_exhausted"
+            probe_budget = min(rem_before, max(0.2, rem_before * 0.25))
+
+        ok, detail = self.probe_endpoint(
+            provider.base_url,
+            api_key,
+            timeout_override_s=probe_budget,
+        )
+        if not ok:
+            return [], detail
+
+        base_timeout = provider.timeout_s or self._config.llm_timeout_s
+        if deadline is not None:
+            rem_after = deadline - time.monotonic()
+            if rem_after <= 0.2:
+                return [], "deadline_exhausted"
+            req_timeout = min(base_timeout, rem_after)
+        else:
+            req_timeout = base_timeout
+        target = EndpointTarget(
+            id=provider.id,
+            name=provider.name,
+            base_url=provider.base_url,
+            model=provider.model,
+            api_key=api_key,
+            timeout_s=req_timeout,
+        )
+        with self._lock_for(provider.id):
+            try:
+                raw_reply = self._request_completion(target, text)
+                spans = self._parse_findings(raw_reply)
+                return spans, None
+            except BackendError as exc:
+                return [], str(exc)
+
+    def _request_completion(self, target: EndpointTarget, text: str) -> str:
         payload = {
             "model": target.model,
             "temperature": 0.0,
@@ -277,34 +372,26 @@ class LocalLLMBackend:
             headers=headers,
             method="POST",
         )
-        timeout = (
-            min(self._config.llm_timeout_s, timeout_override_s)
-            if timeout_override_s is not None
-            else self._config.llm_timeout_s
-        )
-        if timeout <= 0.1:
-            raise BackendUnavailableError("Local LLM total deadline budget exhausted")
+        if target.timeout_s <= 0.1:
+            raise BackendUnavailableError("Detector total deadline budget exhausted")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _HTTP_OPENER.open(req, timeout=target.timeout_s) as resp:
                 resp_body = resp.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             code = exc.code
             exc.close()
-            raise BackendResponseError(f"Local LLM HTTP {code}") from exc
-        except (OSError, urllib.error.URLError) as exc:
-            raise BackendUnavailableError(
-                f"Local LLM transport error: {type(exc).__name__}"
-            ) from exc
+            raise BackendResponseError(f"HTTP_{code}") from exc
+        except (OSError, urllib.error.URLError, ValueError, http.client.HTTPException) as exc:
+            raise BackendUnavailableError(f"transport_{type(exc).__name__}") from exc
 
         try:
             parsed = json.loads(resp_body)
-            choices = parsed["choices"]
-            content = choices[0]["message"]["content"]
+            content = parsed["choices"][0]["message"]["content"]
             if not isinstance(content, str):
-                raise BackendResponseError("Local LLM message content is not a string")
+                raise BackendResponseError("message_content_not_string")
             return content
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-            raise BackendResponseError("Malformed OpenAI response from local LLM") from exc
+            raise BackendResponseError("malformed_openai_response") from exc
 
     @staticmethod
     def _parse_findings(content: str) -> List[DetectedSpan]:
@@ -316,20 +403,20 @@ class LocalLLMBackend:
         try:
             obj = json.loads(cleaned)
         except json.JSONDecodeError as exc:
-            raise BackendResponseError("Local LLM output is not valid JSON") from exc
+            raise BackendResponseError("invalid_json_output") from exc
 
         if not isinstance(obj, dict) or not isinstance(obj.get("findings"), list):
-            raise BackendResponseError("Local LLM JSON missing findings list")
+            raise BackendResponseError("missing_findings_list")
 
         results: List[DetectedSpan] = []
         for item in obj["findings"]:
             if not isinstance(item, dict):
-                raise BackendResponseError("Finding entry must be an object")
+                raise BackendResponseError("finding_entry_not_object")
             span = item.get("span")
             category = item.get("category")
             if not isinstance(span, str) or not span.strip():
                 continue
             if not isinstance(category, str):
-                raise BackendResponseError("Finding category must be a string")
+                raise BackendResponseError("finding_category_not_string")
             results.append(DetectedSpan(span=span, category=normalize_category(category)))
         return results

@@ -6,6 +6,10 @@
 
   const revealTimers = new Map();
   let currentVaultItems = [];
+  let configProviders = [];
+  let probeById = new Map();
+  let editingProviderId = null;
+  let currentPrivacyReady = false;
 
   function applyTheme() {
     const params = new URLSearchParams(window.location.search);
@@ -49,6 +53,22 @@
     el.classList.add("hidden");
   }
 
+  function slugifyId(text, existingIds) {
+    const base =
+      String(text || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 32) || "provider";
+    let candidate = base;
+    let seq = 2;
+    while (existingIds.has(candidate)) {
+      candidate = `${base}-${seq}`;
+      seq += 1;
+    }
+    return candidate;
+  }
+
   function renderHighlightedText(container, text) {
     container.textContent = "";
     let cursor = 0;
@@ -70,10 +90,223 @@
     }
   }
 
-  async function toggleMagpiePrivacy(nextEnabled, btn) {
+  function normalizePriorities(list) {
+    return list.map((item, idx) => ({
+      ...item,
+      priority: (idx + 1) * 10,
+    }));
+  }
+
+  async function persistProviders(nextList, extraPayload = {}) {
     const fb = document.getElementById("overview-feedback");
     hideEl(fb);
+    const normalized = normalizePriorities(nextList);
+    const { ok, data } = await apiFetch("./api/providers", {
+      method: "POST",
+      body: JSON.stringify({ providers: normalized, ...extraPayload }),
+    });
+    if (!ok || !data.ok) {
+      showAlert(fb, data.error || "保存渠道配置失败", "error");
+      return false;
+    }
+    configProviders = Array.isArray(data.providers) ? data.providers : normalized;
+    showAlert(fb, "检测渠道配置已原子保存并热重载生效。", "ok");
+    await refreshStatus();
+    return true;
+  }
+
+  function openProviderEditor(provider) {
+    editingProviderId = provider ? provider.id : null;
+    document.getElementById("provider-editor-title").textContent = provider
+      ? `编辑渠道：${provider.name}`
+      : "新增检测渠道";
+    document.getElementById("prov-name").value = provider ? provider.name : "";
+    document.getElementById("prov-model").value = provider ? provider.model : "";
+    document.getElementById("prov-url").value = provider ? provider.base_url : "";
+    document.getElementById("prov-key-env").value = provider ? provider.api_key_env || "" : "";
+    document.getElementById("prov-secrets-bin").value = provider ? provider.secrets_bin || "" : "";
+    document.getElementById("prov-timeout").value =
+      provider && provider.timeout_s != null ? String(provider.timeout_s) : "";
+    document.getElementById("prov-id").value = provider ? provider.id : "";
+    document.getElementById("provider-editor").classList.remove("hidden");
+  }
+
+  function closeProviderEditor() {
+    editingProviderId = null;
+    document.getElementById("provider-editor").classList.add("hidden");
+  }
+
+  async function saveProviderFromEditor() {
+    const fb = document.getElementById("overview-feedback");
+    const name = document.getElementById("prov-name").value.trim();
+    const model = document.getElementById("prov-model").value.trim();
+    const baseUrl = document.getElementById("prov-url").value.trim();
+    const apiKeyEnv = document.getElementById("prov-key-env").value.trim();
+    const secretsBin = document.getElementById("prov-secrets-bin").value.trim();
+    const timeoutRaw = document.getElementById("prov-timeout").value.trim();
+    let id = document.getElementById("prov-id").value.trim().toLowerCase();
+
+    if (!name || !model || !baseUrl) {
+      showAlert(fb, "请填写渠道名称、模型 ID 和 Base URL。", "warn");
+      return;
+    }
+    const existingIds = new Set(
+      configProviders.filter((p) => p.id !== editingProviderId).map((p) => p.id)
+    );
+    if (!id) {
+      id = slugifyId(name, existingIds);
+    }
+
+    const entry = {
+      id,
+      name,
+      base_url: baseUrl,
+      model,
+      enabled: editingProviderId
+        ? Boolean((configProviders.find((p) => p.id === editingProviderId) || {}).enabled ?? true)
+        : true,
+      priority: (configProviders.length + 1) * 10,
+      api_key_env: apiKeyEnv,
+      secrets_bin: secretsBin,
+    };
+    if (timeoutRaw) {
+      entry.timeout_s = Number(timeoutRaw);
+    }
+
+    const next = editingProviderId
+      ? configProviders.map((p) => (p.id === editingProviderId ? { ...entry, priority: p.priority } : p))
+      : [...configProviders, entry];
+
+    const btn = document.getElementById("btn-save-provider");
     btn.disabled = true;
+    try {
+      const saved = await persistProviders(next);
+      if (saved) closeProviderEditor();
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderProvidersTable() {
+    const tbody = document.getElementById("providers-tbody");
+    tbody.textContent = "";
+    if (!configProviders.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.className = "empty-cell";
+      td.textContent = "未配置大模型检测渠道，当前仅使用「静态规则 + 历史密码本」纯静态模式。";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    configProviders.forEach((prov, index) => {
+      const probe = probeById.get(prov.id);
+      const tr = document.createElement("tr");
+      if (!prov.enabled) tr.className = "row-disabled";
+
+      const tdPrio = document.createElement("td");
+      const prioSpan = document.createElement("span");
+      prioSpan.className = "pill pill-neutral mono";
+      prioSpan.textContent = `#${index + 1}`;
+      tdPrio.appendChild(prioSpan);
+
+      const tdName = document.createElement("td");
+      const titleDiv = document.createElement("div");
+      titleDiv.className = "provider-title";
+      titleDiv.textContent = prov.name;
+      const subDiv = document.createElement("div");
+      subDiv.className = "provider-sub mono";
+      subDiv.textContent = `${prov.model}${prov.api_key_env ? ` · env:${prov.api_key_env}` : ""}`;
+      tdName.append(titleDiv, subDiv);
+
+      const tdUrl = document.createElement("td");
+      const urlCode = document.createElement("code");
+      urlCode.className = "mono";
+      urlCode.textContent = prov.base_url;
+      tdUrl.appendChild(urlCode);
+
+      const tdStatus = document.createElement("td");
+      const statusPill = document.createElement("span");
+      if (!prov.enabled) {
+        setPill(statusPill, "已停用", "neutral");
+      } else if (probe && probe.ok) {
+        setPill(statusPill, `在线 · ${probe.latency_ms}ms`, "ok");
+      } else if (probe) {
+        setPill(statusPill, `离线 (${probe.detail})`, "warn");
+      } else {
+        setPill(statusPill, "待探测", "neutral");
+      }
+      tdStatus.appendChild(statusPill);
+
+      const tdAct = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "row-actions";
+
+      const btnUp = document.createElement("button");
+      btnUp.type = "button";
+      btnUp.className = "btn btn-ghost";
+      btnUp.textContent = "↑";
+      btnUp.title = "提高优先级";
+      btnUp.disabled = index === 0;
+      btnUp.addEventListener("click", () => {
+        const next = [...configProviders];
+        [next[index - 1], next[index]] = [next[index], next[index - 1]];
+        persistProviders(next);
+      });
+
+      const btnDown = document.createElement("button");
+      btnDown.type = "button";
+      btnDown.className = "btn btn-ghost";
+      btnDown.textContent = "↓";
+      btnDown.title = "降低优先级";
+      btnDown.disabled = index === configProviders.length - 1;
+      btnDown.addEventListener("click", () => {
+        const next = [...configProviders];
+        [next[index], next[index + 1]] = [next[index + 1], next[index]];
+        persistProviders(next);
+      });
+
+      const btnToggle = document.createElement("button");
+      btnToggle.type = "button";
+      btnToggle.className = "btn btn-ghost";
+      btnToggle.textContent = prov.enabled ? "停用" : "启用";
+      btnToggle.addEventListener("click", () => {
+        const next = configProviders.map((p) =>
+          p.id === prov.id ? { ...p, enabled: !p.enabled } : p
+        );
+        persistProviders(next);
+      });
+
+      const btnEdit = document.createElement("button");
+      btnEdit.type = "button";
+      btnEdit.className = "btn btn-ghost";
+      btnEdit.textContent = "编辑";
+      btnEdit.addEventListener("click", () => openProviderEditor(prov));
+
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "btn btn-danger";
+      btnDel.textContent = "删除";
+      btnDel.addEventListener("click", () => {
+        const next = configProviders.filter((p) => p.id !== prov.id);
+        persistProviders(next);
+      });
+
+      wrap.append(btnUp, btnDown, btnToggle, btnEdit, btnDel);
+      tdAct.appendChild(wrap);
+      tr.append(tdPrio, tdName, tdUrl, tdStatus, tdAct);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function toggleMagpiePrivacy() {
+    const fb = document.getElementById("overview-feedback");
+    const btn = document.getElementById("btn-privacy-toggle");
+    hideEl(fb);
+    btn.disabled = true;
+    const nextEnabled = !currentPrivacyReady;
     try {
       const { ok, data } = await apiFetch("./api/privacy-toggle", {
         method: "POST",
@@ -96,112 +329,75 @@
     }
   }
 
-  function renderProviderSwitches(opts, privacyRules) {
-    const host = document.getElementById("provider-switches");
-    host.textContent = "";
-    const pr = privacyRules || {};
-    const defs = [
-      {
-        name: "Magpie 全局无感脱敏",
-        on: Boolean(pr.ready),
-        toggleable: Boolean(pr.plugin_installed),
-        desc: pr.ready
-          ? "已生效：所有经 Magpie 的模型自动双向脱敏与流式还原"
-          : pr.plugin_installed
-            ? "已暂停或未开总闸：点击按钮即可一键开启"
-            : "未挂载 magpie-privacy-rules 插件",
-      },
-      {
-        name: "二级语义备援节点",
-        on: Boolean(opts.fallback_mac_llm),
-        toggleable: false,
-        desc: opts.fallback_mac_llm
-          ? "已开启：主节点离线时自动切换至二级备援（如飞牛 ONNX）"
-          : "关闭：主节点离线后直接降级静态规则",
-      },
-      {
-        name: "离线严格阻断策略",
-        on: Boolean(opts.strict_fail_closed),
-        toggleable: false,
-        desc: opts.strict_fail_closed
-          ? "已开启：双节点离线时返回 Fail-Closed 阻断外发"
-          : "关闭（默认）：双节点离线时自动降级静态词典兜底",
-      },
-    ];
-    for (const item of defs) {
-      const box = document.createElement("div");
-      box.className = "switch-item";
-      const top = document.createElement("div");
-      top.className = "switch-top";
-      const title = document.createElement("span");
-      title.className = "switch-name";
-      title.textContent = item.name;
-      top.appendChild(title);
-      if (item.toggleable) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = item.on ? "btn btn-secondary" : "btn btn-primary";
-        btn.style.padding = "3px 10px";
-        btn.style.fontSize = "12px";
-        btn.textContent = item.on ? "已开启 · 点击暂停" : "已暂停 · 点击开启";
-        btn.addEventListener("click", () => toggleMagpiePrivacy(!item.on, btn));
-        top.appendChild(btn);
-      } else {
-        const badge = document.createElement("span");
-        badge.className = `pill ${item.on ? "pill-ok" : "pill-neutral"}`;
-        badge.textContent = item.on ? "开启" : "关闭";
-        top.appendChild(badge);
-      }
-      const desc = document.createElement("div");
-      desc.className = "switch-desc";
-      desc.textContent = item.desc;
-      box.append(top, desc);
-      host.appendChild(box);
-    }
-  }
-
   async function refreshStatus() {
     const modePill = document.getElementById("mode-pill");
     setPill(modePill, "探测中…", "neutral");
-    const { ok, data } = await apiFetch("./api/status");
-    if (!ok || !data.ok) {
+    const [statusRes, provRes] = await Promise.all([
+      apiFetch("./api/status"),
+      apiFetch("./api/providers"),
+    ]);
+    if (!statusRes.ok || !statusRes.data.ok) {
       setPill(modePill, "服务异常", "err");
       return;
     }
-    const win = data.backend.windows;
-    const mac = data.backend.mac_fallback;
-    const modeLabels = {
-      windows_llm: ["主节点语义模式", "ok"],
-      mac_fallback: ["二级备援语义模式", "ok"],
-      static_fallback: ["离线静态兜底模式", "warn"],
-      strict_blocked: ["严格阻断（双节点离线）", "err"],
-    };
-    const [modeText, modeVar] = modeLabels[data.effective_mode] || ["未知状态", "neutral"];
-    setPill(modePill, modeText, modeVar);
+    const data = statusRes.data;
+    const probedList = Array.isArray(data.providers) ? data.providers : [];
+    probeById = new Map(probedList.map((p) => [p.id, p]));
+    if (provRes.ok && provRes.data.ok && Array.isArray(provRes.data.providers)) {
+      configProviders = provRes.data.providers;
+    } else {
+      configProviders = probedList;
+    }
 
-    setPill(document.getElementById("win-badge"), win.ok ? `在线 · ${win.latency_ms}ms` : "离线", win.ok ? "ok" : "warn");
-    document.getElementById("win-model").textContent = win.model || "qwen3-vl-8b";
-    document.getElementById("win-meta").textContent = `${win.url} (${win.detail})`;
+    const activeProv = probedList.find((p) => p.id === data.active_provider_id);
+    if (activeProv) {
+      setPill(modePill, `大模型检测 · ${activeProv.name}`, "ok");
+      setPill(document.getElementById("active-provider-badge"), `在线 · ${activeProv.latency_ms}ms`, "ok");
+      document.getElementById("active-provider-name").textContent = activeProv.name;
+      document.getElementById("active-provider-meta").textContent = `${activeProv.model} @ ${activeProv.base_url}`;
+    } else if (data.effective_mode === "strict_blocked") {
+      setPill(modePill, "严格阻断（无可用渠道）", "err");
+      setPill(document.getElementById("active-provider-badge"), "已阻断", "err");
+      document.getElementById("active-provider-name").textContent = "无可用大模型渠道";
+      document.getElementById("active-provider-meta").textContent = "Fail-Closed：外发请求将被安全拦停";
+    } else {
+      setPill(modePill, "静态规则兜底模式", "warn");
+      setPill(document.getElementById("active-provider-badge"), "静态兜底", "warn");
+      document.getElementById("active-provider-name").textContent = "静态规则 + 历史密码本";
+      document.getElementById("active-provider-meta").textContent =
+        configProviders.length === 0 ? "未配置大模型渠道（纯静态运行）" : "当前所有启用渠道均离线，已自动降级";
+    }
 
-    setPill(
-      document.getElementById("mac-badge"),
-      mac.ok ? `在线 · ${mac.latency_ms}ms` : "未启动",
-      mac.ok ? "ok" : "neutral"
-    );
-    document.getElementById("mac-model").textContent = mac.model || "local-llm";
-    document.getElementById("mac-meta").textContent = `${mac.url} (${mac.detail})`;
+    const pr = data.privacy_rules_status || {};
+    currentPrivacyReady = Boolean(pr.ready);
+    const privBtn = document.getElementById("btn-privacy-toggle");
+    privBtn.disabled = !pr.plugin_installed;
+    privBtn.className = currentPrivacyReady ? "btn btn-secondary btn-compact" : "btn btn-primary btn-compact";
+    privBtn.textContent = !pr.plugin_installed
+      ? "未安装规则包"
+      : currentPrivacyReady
+        ? "点击暂停"
+        : "一键开启";
+    document.getElementById("privacy-state-main").textContent = currentPrivacyReady
+      ? "已开启（全局无感）"
+      : pr.plugin_installed
+        ? "已暂停"
+        : "未挂载";
 
     setPill(document.getElementById("vault-epoch-badge"), `epoch ${data.rules_epoch}`, "neutral");
     document.getElementById("vault-count").textContent = `${data.mapping_count} 条`;
-
-    const agyBadge = document.getElementById("agy-badge");
     setPill(
-      agyBadge,
-      data.antigravity_plugin_present ? "Antigravity 插件已就绪" : "未检测到 Antigravity 插件",
+      document.getElementById("agy-badge"),
+      data.antigravity_plugin_present ? "Antigravity 插件就绪" : "未检测到 Antigravity 插件",
       data.antigravity_plugin_present ? "ok" : "warn"
     );
 
-    renderProviderSwitches(data.provider_options || {}, data.privacy_rules_status || {});
+    const offlineSel = document.getElementById("offline-mode-select");
+    if (data.offline_mode === "strict_fail_closed" || data.offline_mode === "static_fallback") {
+      offlineSel.value = data.offline_mode;
+    }
+
+    renderProvidersTable();
   }
 
   async function runSandboxTest() {
@@ -236,9 +432,9 @@
       const metaEl = document.getElementById("sandbox-meta");
       metaEl.textContent = "";
       const tags = [
-        [`后端: ${data.backend_used}`, data.degraded ? "warn" : "ok"],
-        [`命中: ${data.replaced_count} 处`, "neutral"],
-        [`新生成令牌: ${data.new_tokens_created}`, "neutral"],
+        [`命中渠道: ${data.backend_used}`, data.degraded ? "warn" : "ok"],
+        [`替换: ${data.replaced_count} 处`, "neutral"],
+        [`新令牌: ${data.new_tokens_created}`, "neutral"],
         [`耗时: ${data.elapsed_ms} ms`, "neutral"],
         [data.roundtrip_exact ? "100% 字符级精确还原" : "还原存在差异", data.roundtrip_exact ? "ok" : "err"],
       ];
@@ -283,9 +479,7 @@
     try {
       const qs = new URLSearchParams({ token: item.token });
       const { ok, data } = await apiFetch(`./api/vault/reveal?${qs.toString()}`);
-      if (!ok || !data.ok) {
-        return;
-      }
+      if (!ok || !data.ok) return;
       rawCell.textContent = "";
       const span = document.createElement("span");
       span.className = "revealed-text";
@@ -312,9 +506,7 @@
 
   function renderVaultTable(items) {
     const tbody = document.getElementById("vault-tbody");
-    for (const token of Array.from(revealTimers.keys())) {
-      clearRevealTimer(token);
-    }
+    for (const token of Array.from(revealTimers.keys())) clearRevealTimer(token);
     tbody.textContent = "";
     if (!items.length) {
       const tr = document.createElement("tr");
@@ -328,7 +520,6 @@
     }
     for (const item of items) {
       const tr = document.createElement("tr");
-
       const tdToken = document.createElement("td");
       const tokSpan = document.createElement("span");
       tokSpan.className = "token-pill mono";
@@ -337,10 +528,8 @@
 
       const tdCat = document.createElement("td");
       tdCat.textContent = item.category;
-
       const tdSrc = document.createElement("td");
       tdSrc.textContent = item.source;
-
       const tdRaw = document.createElement("td");
       maskCell(tdRaw, item.raw_length);
 
@@ -428,11 +617,7 @@
     }
     document.getElementById("rules-path").textContent = data.path;
     document.getElementById("rules-editor").value = data.content || "";
-    setPill(
-      document.getElementById("rules-count-pill"),
-      `自定义 ${data.count} 条`,
-      data.valid ? "ok" : "err"
-    );
+    setPill(document.getElementById("rules-count-pill"), `自定义 ${data.count} 条`, data.valid ? "ok" : "err");
 
     const strip = document.getElementById("builtin-summary");
     strip.textContent = "";
@@ -497,6 +682,13 @@
   document.getElementById("btn-refresh-all").addEventListener("click", () => {
     refreshStatus();
     loadVault();
+  });
+  document.getElementById("btn-privacy-toggle").addEventListener("click", toggleMagpiePrivacy);
+  document.getElementById("btn-show-add-provider").addEventListener("click", () => openProviderEditor(null));
+  document.getElementById("btn-cancel-provider").addEventListener("click", closeProviderEditor);
+  document.getElementById("btn-save-provider").addEventListener("click", saveProviderFromEditor);
+  document.getElementById("offline-mode-select").addEventListener("change", async (e) => {
+    await persistProviders(configProviders, { offline_mode: e.target.value });
   });
   document.getElementById("btn-run-sandbox").addEventListener("click", runSandboxTest);
   document.getElementById("btn-reload-vault").addEventListener("click", loadVault);

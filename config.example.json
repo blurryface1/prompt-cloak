@@ -1,15 +1,32 @@
 {
   "upstream_magpie_url": "http://127.0.0.1:3425/v1",
-  "windows_llm_url": "http://127.0.0.1:8080/v1",
-  "windows_model": "qwen3-vl-8b",
-  "windows_api_key_secret": "PROMPT_SHIELD_LLM_API_KEY",
-  "secrets_bin": "",
-  "fallback_llm_enabled": false,
-  "fallback_llm_url": "http://127.0.0.1:8082/v1",
-  "fallback_llm_model": "bge-small-zh-v1.5-onnx-int8",
-  "health_timeout_s": 0.5,
   "offline_mode": "static_fallback",
+  "health_timeout_s": 0.5,
+  "llm_timeout_s": 90.0,
+  "cooldown_s": 15.0,
   "strict_blacklist": true,
   "static_rules_path": "~/.config/prompt-shield/static_rules.txt",
-  "vault_path": "~/.local/share/prompt-shield/vault.db"
+  "vault_path": "~/.local/share/prompt-shield/vault.db",
+  "providers": [
+    {
+      "id": "primary-gpu",
+      "name": "Local GPU LLM",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "model": "qwen3-vl-8b",
+      "enabled": true,
+      "priority": 10,
+      "api_key_env": "PROMPT_SHIELD_LLM_API_KEY",
+      "secrets_bin": ""
+    },
+    {
+      "id": "nas-onnx",
+      "name": "Always-On Lightweight ONNX Detector",
+      "base_url": "http://127.0.0.1:8082/v1",
+      "model": "bge-small-zh-v1.5-onnx-int8",
+      "enabled": false,
+      "priority": 20,
+      "api_key_env": "",
+      "secrets_bin": ""
+    }
+  ]
 }

@@ -107,7 +107,7 @@ def _handle_pre_invocation(
     state.setdefault("last_checked", {})[conv_id] = digest
     if res.replaced_count > 0:
         _save_state(state_path, state)
-        mode_note = "（Windows 离线，已使用静态规则兜底）" if res.degraded else ""
+        mode_note = "（检测渠道均离线，已使用静态规则兜底）" if res.degraded else ""
         msg = (
             f"Prompt-Shield 已拦截敏感输入，未发送至外网模型{mode_note}。\n"
             f"请复制以下安全脱敏版重新发送：\n\n{res.sanitized_text}"
@@ -127,7 +127,7 @@ def _handle_pre_invocation(
                         "systemMessage": "",
                         "metadata": {
                             "user_markdown": (
-                                "> Prompt-Shield 提示：当前 Windows 本地模型离线，"
+                                "> Prompt-Shield 提示：当前大模型检测渠道均不可用，"
                                 "已自动切换为**静态规则 + 历史词库兜底模式**。"
                             )
                         },
@@ -174,7 +174,7 @@ def _handle_post_tool_use(
         return {}
     out = res.sanitized_text
     if res.degraded:
-        out = f"{out}\n[Prompt-Shield: Windows 离线，当前走静态规则兜底]"
+        out = f"{out}\n[Prompt-Shield: 检测渠道均离线，当前走静态规则兜底]"
     return {"overwriteResult": out}
 
 
