@@ -13,18 +13,10 @@ const DEFAULT_CLI_PATH = path.join(REPO_ROOT, "bin", "prompt-shield");
 
 const MAX_BODY_BYTES = 256 * 1024;
 const CLI_TIMEOUT_MS = 60_000;
+const PRIVACY_CATEGORY_ID = "plugin:prompt-cloak-privacy:sensitive";
 const VALID_CATEGORIES = new Set(["THEME", "STYLE", "ROLE", "SCENE", "TAG", "NAME", "MISC"]);
 const ALLOWED_WAILS_ORIGINS = new Set(["wails://localhost", "wails://wails.localhost"]);
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
-
-const CSP_HEADER = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "connect-src 'self'",
-  "img-src 'self' data:",
-  "frame-ancestors * wails:",
-].join("; ");
 
 const STATIC_ASSETS = {
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
@@ -82,22 +74,54 @@ function tokensEqual(expected, received) {
   return crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(received, "utf8"));
 }
 
-function baseHeaders(contentType) {
+function buildCspHeader(port) {
+  const loop = port ? `http://127.0.0.1:${port} http://localhost:${port}` : "";
+  return [
+    `default-src 'self' data: ${loop}`,
+    `script-src 'self' ${loop}`,
+    `style-src 'self' 'unsafe-inline' ${loop}`,
+    `connect-src 'self' ${loop}`,
+    `img-src 'self' data: ${loop}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+  ]
+    .map((s) => s.trim())
+    .join("; ");
+}
+
+function corsHeaders(req, expectedPort) {
+  const origin = req?.headers?.origin;
+  const base = {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Shield-UI-Token",
+    Vary: "Origin",
+  };
+  if (origin === undefined || origin === "" || String(origin).trim().toLowerCase() === "null") {
+    return { ...base, "Access-Control-Allow-Origin": "null" };
+  }
+  if (isAllowedOrigin(origin, expectedPort)) {
+    return { ...base, "Access-Control-Allow-Origin": String(origin).trim() };
+  }
+  return base;
+}
+
+function baseHeaders(contentType, ctx, req) {
   return {
     "Content-Type": contentType,
-    "Content-Security-Policy": CSP_HEADER,
+    "Content-Security-Policy": buildCspHeader(ctx?.port),
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
+    ...(req ? corsHeaders(req, ctx?.port) : {}),
   };
 }
 
-function sendJson(res, statusCode, payload) {
-  res.writeHead(statusCode, baseHeaders("application/json; charset=utf-8"));
+function sendJson(res, statusCode, payload, ctx, req) {
+  res.writeHead(statusCode, baseHeaders("application/json; charset=utf-8", ctx, req));
   res.end(JSON.stringify(payload));
 }
 
-function sendText(res, statusCode, text, contentType = "text/plain; charset=utf-8") {
-  res.writeHead(statusCode, baseHeaders(contentType));
+function sendText(res, statusCode, text, contentType = "text/plain; charset=utf-8", ctx = null, req = null) {
+  res.writeHead(statusCode, baseHeaders(contentType, ctx, req));
   res.end(text);
 }
 
@@ -205,6 +229,13 @@ function readJsonFileSafe(filePath) {
   }
 }
 
+function resolveMagpieBin() {
+  if (process.env.MAGPIE_BIN) return process.env.MAGPIE_BIN;
+  const localBin = path.join(os.homedir(), ".local", "bin", "magpie");
+  if (fs.existsSync(localBin)) return localBin;
+  return "magpie";
+}
+
 function checkMagpiePrivacyRulesStatus(magpieConfigDir) {
   const baseDir = magpieConfigDir || path.join(os.homedir(), ".config", "magpie");
   const settings = readJsonFileSafe(path.join(baseDir, "settings.json")) || {};
@@ -219,12 +250,39 @@ function checkMagpiePrivacyRulesStatus(magpieConfigDir) {
   );
   const redactOn = Boolean(settings.redact);
   const redactPersonalOn = Boolean(settings.redactPersonal);
+  const kinds = settings.redactKinds && typeof settings.redactKinds === "object" ? settings.redactKinds : {};
+  const categoryOn = kinds[PRIVACY_CATEGORY_ID] !== false;
   return {
     plugin_installed: installed,
     redact_on: redactOn,
     redact_personal_on: redactPersonalOn,
-    ready: installed && redactOn && redactPersonalOn,
+    category_on: categoryOn,
+    category_id: PRIVACY_CATEGORY_ID,
+    ready: installed && redactOn && redactPersonalOn && categoryOn,
   };
+}
+
+async function applyMagpiePrivacyToggle(enabled, magpieConfigDir) {
+  const baseDir = magpieConfigDir || path.join(os.homedir(), ".config", "magpie");
+  const settings = readJsonFileSafe(path.join(baseDir, "settings.json")) || {};
+  const existingKinds =
+    settings.redactKinds && typeof settings.redactKinds === "object" ? { ...settings.redactKinds } : {};
+  existingKinds[PRIVACY_CATEGORY_ID] = Boolean(enabled);
+
+  const magpieBin = resolveMagpieBin();
+  if (enabled) {
+    const r1 = await runCli(magpieBin, ["settings", "set", "redact", "on"], null, null);
+    if (r1.code !== 0) throw new Error("Failed to enable Magpie redact setting");
+    const r2 = await runCli(magpieBin, ["settings", "set", "redactPersonal", "on"], null, null);
+    if (r2.code !== 0) throw new Error("Failed to enable Magpie redactPersonal setting");
+  }
+  const r3 = await runCli(
+    magpieBin,
+    ["settings", "set", "redactKinds", JSON.stringify(existingKinds)],
+    null,
+    null
+  );
+  if (r3.code !== 0) throw new Error("Failed to update Magpie redactKinds setting");
 }
 
 function touchPrivacyStamp() {
@@ -448,6 +506,21 @@ async function handleStaticRulesPost(ctx, req, res) {
   sendJson(res, 200, { ok: true, valid: true, saved: !dryRun, count: parsed.count ?? 0, path: rulesPath });
 }
 
+async function handlePrivacyToggle(ctx, req, res) {
+  const body = await readJsonBody(req);
+  if (typeof body.enabled !== "boolean") {
+    sendJson(res, 400, { ok: false, error: "Missing boolean enabled field" });
+    return;
+  }
+  if (ctx.setPrivacyEnabled) {
+    await ctx.setPrivacyEnabled(body.enabled);
+  } else {
+    await applyMagpiePrivacyToggle(body.enabled, ctx.magpieConfigDir);
+  }
+  const status = checkMagpiePrivacyRulesStatus(ctx.magpieConfigDir);
+  sendJson(res, 200, { ok: true, enabled: body.enabled, privacy_rules_status: status });
+}
+
 async function dispatchApi(ctx, req, reqUrl, res) {
   if (!tokensEqual(ctx.uiToken, req.headers["x-shield-ui-token"])) {
     sendJson(res, 403, { ok: false, error: "Invalid or missing UI token" });
@@ -456,6 +529,7 @@ async function dispatchApi(ctx, req, reqUrl, res) {
   const key = `${req.method} ${reqUrl.pathname}`;
   const routes = {
     "GET /api/status": () => handleStatus(ctx, reqUrl, res),
+    "POST /api/privacy-toggle": () => handlePrivacyToggle(ctx, req, res),
     "POST /api/test-sanitize": () => handleTestSanitize(ctx, req, res),
     "GET /api/vault": () => handleVaultList(ctx, reqUrl, res),
     "GET /api/vault/reveal": () => handleVaultReveal(ctx, reqUrl, res),
@@ -474,40 +548,63 @@ async function dispatchApi(ctx, req, reqUrl, res) {
 
 function createRequestHandler(ctx) {
   return async (req, res) => {
+    const replyJson = (code, payload) => sendJson(res, code, payload, ctx, req);
     try {
       if (!isAllowedHost(req.headers.host, ctx.port)) {
-        sendJson(res, 403, { ok: false, error: "Forbidden host" });
+        replyJson(403, { ok: false, error: "Forbidden host" });
         return;
       }
       if (!isAllowedOrigin(req.headers.origin, ctx.port)) {
-        sendJson(res, 403, { ok: false, error: "Forbidden origin" });
+        replyJson(403, { ok: false, error: "Forbidden origin" });
         return;
       }
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, baseHeaders("text/plain; charset=utf-8", ctx, req));
+        res.end();
+        return;
+      }
+      // Attach CORS & dynamic port CSP headers to every response from handlers.
+      const origWriteHead = res.writeHead.bind(res);
+      res.writeHead = (statusCode, headers) => {
+        const merged = {
+          ...baseHeaders(headers?.["Content-Type"] || "application/json; charset=utf-8", ctx, req),
+          ...(headers || {}),
+          "Content-Security-Policy": buildCspHeader(ctx.port),
+          ...corsHeaders(req, ctx.port),
+        };
+        return origWriteHead(statusCode, merged);
+      };
+
       const reqUrl = new URL(req.url || "/", `http://${req.headers.host}`);
       const pathname = reqUrl.pathname;
 
-      if (req.method === "GET" && (pathname === "/" || pathname === "/app.html")) {
+      if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/" || pathname === "/app.html")) {
         const rawHtml = fs.readFileSync(path.join(PAGE_DIR, "app.html"), "utf8");
         const injected = rawHtml.replace(
           "<!--SHIELD_META_TOKEN-->",
           `<meta name="shield-ui-token" content="${ctx.uiToken}">`
         );
-        sendText(res, 200, injected, "text/html; charset=utf-8");
+        if (req.method === "HEAD") {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end();
+          return;
+        }
+        sendText(res, 200, injected, "text/html; charset=utf-8", ctx, req);
         return;
       }
       if (req.method === "GET" && STATIC_ASSETS[pathname]) {
         const asset = STATIC_ASSETS[pathname];
-        sendText(res, 200, fs.readFileSync(path.join(PAGE_DIR, asset.file), "utf8"), asset.type);
+        sendText(res, 200, fs.readFileSync(path.join(PAGE_DIR, asset.file), "utf8"), asset.type, ctx, req);
         return;
       }
       if (pathname.startsWith("/api/")) {
         await dispatchApi(ctx, req, reqUrl, res);
         return;
       }
-      sendText(res, 404, "Not found");
+      sendText(res, 404, "Not found", "text/plain; charset=utf-8", ctx, req);
     } catch (err) {
       const status = err && typeof err.statusCode === "number" ? err.statusCode : 500;
-      sendJson(res, status, { ok: false, error: status >= 500 ? "Internal UI service error" : err.message });
+      replyJson(status, { ok: false, error: status >= 500 ? "Internal UI service error" : err.message });
     }
   };
 }
@@ -530,6 +627,7 @@ export async function startUiServer(options = {}) {
     staticRulesPath,
     magpieConfigDir: options.magpieConfigDir || null,
     getProviderOptions: options.getProviderOptions || null,
+    setPrivacyEnabled: options.setPrivacyEnabled || null,
   };
   const server = http.createServer(createRequestHandler(ctx));
 

@@ -64,11 +64,12 @@
         <article class="card section-card">
           <div class="section-head">
             <div>
-              <h2>全局无感脱敏与策略状态（只读）</h2>
-              <p class="hint">Magpie 侧通过原生 <strong>Settings → Privacy &amp; Security（隐私规则包）</strong>自动保护全部模型，无需手动切换模型。</p>
+              <h2>全局无感脱敏控制与策略状态</h2>
+              <p class="hint">可直接在此一键开启或暂停 <strong>脱敏斗篷</strong> 全局规则包，与 Magpie <strong>Settings → Privacy &amp; Security</strong> 实时双向同步（暂停时不影响 Magpie 原有密钥脱敏）。</p>
             </div>
             <span id="agy-badge" class="pill pill-neutral">Antigravity 插件检查中</span>
           </div>
+          <div id="overview-feedback" class="alert hidden"></div>
           <div class="switch-grid" id="provider-switches"></div>
         </article>
       </section>
@@ -125,8 +126,8 @@
             <button id="btn-reload-vault" class="btn btn-secondary" type="button">刷新列表</button>
           </div>
 
-          <form id="vault-add-form" class="add-bar">
-            <input id="vault-new-term" class="input" type="text" placeholder="输入要固定脱敏的新敏感词…" autocomplete="off" required>
+          <div id="vault-add-form" class="add-bar">
+            <input id="vault-new-term" class="input" type="text" placeholder="输入要固定脱敏的新敏感词…" autocomplete="off">
             <select id="vault-new-cat" class="select" aria-label="选择中性分类">
               <option value="THEME">THEME（主题）</option>
               <option value="STYLE">STYLE（风格）</option>
@@ -136,8 +137,8 @@
               <option value="NAME">NAME（名称）</option>
               <option value="MISC">MISC（其他）</option>
             </select>
-            <button class="btn btn-primary" type="submit">新增词条</button>
-          </form>
+            <button id="btn-vault-add" class="btn btn-primary" type="button">新增词条</button>
+          </div>
 
           <div class="filter-bar">
             <input id="vault-search" class="input" type="search" placeholder="按令牌编号搜索（例如 THEME_001）…">

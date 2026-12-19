@@ -22,6 +22,7 @@ from prompt_shield.llm_backend import BackendError, LocalLLMBackend  # noqa: E40
 from prompt_shield.vault import ShieldVault, VaultError  # noqa: E402
 
 BATCH_DEADLINE_S = float(os.environ.get("PROMPT_SHIELD_PRIVACY_DEADLINE_S", "45.0"))
+PRIVACY_RULE_LABEL = "SENSITIVE"
 
 
 def _read_exact(stream: BinaryIO, size: int) -> Optional[bytes]:
@@ -56,10 +57,10 @@ def _read_request_batch(stream: BinaryIO) -> Optional[List[str]]:
 
 def _encode_ok_response(batch_spans: List[List[ByteSpan]]) -> bytes:
     out = bytearray(struct.pack("<I", 0))
+    label_bytes = PRIVACY_RULE_LABEL.encode("utf-8")
     for spans in batch_spans:
         out.extend(struct.pack("<I", len(spans)))
         for span in spans:
-            label_bytes = span.label.encode("utf-8")[:255]
             out.extend(
                 struct.pack(
                     "<IIfB",

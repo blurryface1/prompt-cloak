@@ -153,7 +153,7 @@ class PrivacyHelperTests(unittest.TestCase):
                     decoded = [(raw1[s:e].decode("utf-8"), lbl) for s, e, _sc, lbl in batch[1]]
                     self.assertEqual(
                         decoded,
-                        [("示例隐私词", "THEME"), ("DEMO-404", "TAG"), ("示例隐私词", "THEME")],
+                        [("示例隐私词", "SENSITIVE"), ("DEMO-404", "SENSITIVE"), ("示例隐私词", "SENSITIVE")],
                     )
                     proc.stdin.close()
                     self.assertEqual(proc.wait(timeout=5), 0)

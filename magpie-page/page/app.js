@@ -70,23 +70,51 @@
     }
   }
 
+  async function toggleMagpiePrivacy(nextEnabled, btn) {
+    const fb = document.getElementById("overview-feedback");
+    hideEl(fb);
+    btn.disabled = true;
+    try {
+      const { ok, data } = await apiFetch("./api/privacy-toggle", {
+        method: "POST",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (!ok || !data.ok) {
+        showAlert(fb, data.error || "切换全局脱敏状态失败", "error");
+        return;
+      }
+      showAlert(
+        fb,
+        nextEnabled
+          ? "已开启 Magpie 全局无感脱敏（与 Privacy & Security 同步生效）"
+          : "已暂停脱敏斗篷规则包（Magpie 原有密钥脱敏不受影响）",
+        "ok"
+      );
+      await refreshStatus();
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function renderProviderSwitches(opts, privacyRules) {
     const host = document.getElementById("provider-switches");
     host.textContent = "";
     const pr = privacyRules || {};
     const defs = [
       {
-        name: "Magpie 全局无感规则包",
+        name: "Magpie 全局无感脱敏",
         on: Boolean(pr.ready),
+        toggleable: Boolean(pr.plugin_installed),
         desc: pr.ready
-          ? "已生效：所有经 Magpie 的模型自动双向脱敏与还原"
+          ? "已生效：所有经 Magpie 的模型自动双向脱敏与流式还原"
           : pr.plugin_installed
-            ? "插件已装，请在 Privacy & Security 开启脱敏与个人数据脱敏"
+            ? "已暂停或未开总闸：点击按钮即可一键开启"
             : "未挂载 magpie-privacy-rules 插件",
       },
       {
         name: "二级语义备援节点",
         on: Boolean(opts.fallback_mac_llm),
+        toggleable: false,
         desc: opts.fallback_mac_llm
           ? "已开启：主节点离线时自动切换至二级备援（如飞牛 ONNX）"
           : "关闭：主节点离线后直接降级静态规则",
@@ -94,6 +122,7 @@
       {
         name: "离线严格阻断策略",
         on: Boolean(opts.strict_fail_closed),
+        toggleable: false,
         desc: opts.strict_fail_closed
           ? "已开启：双节点离线时返回 Fail-Closed 阻断外发"
           : "关闭（默认）：双节点离线时自动降级静态词典兜底",
@@ -107,10 +136,22 @@
       const title = document.createElement("span");
       title.className = "switch-name";
       title.textContent = item.name;
-      const badge = document.createElement("span");
-      badge.className = `pill ${item.on ? "pill-ok" : "pill-neutral"}`;
-      badge.textContent = item.on ? "开启" : "关闭";
-      top.append(title, badge);
+      top.appendChild(title);
+      if (item.toggleable) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = item.on ? "btn btn-secondary" : "btn btn-primary";
+        btn.style.padding = "3px 10px";
+        btn.style.fontSize = "12px";
+        btn.textContent = item.on ? "已开启 · 点击暂停" : "已暂停 · 点击开启";
+        btn.addEventListener("click", () => toggleMagpiePrivacy(!item.on, btn));
+        top.appendChild(btn);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = `pill ${item.on ? "pill-ok" : "pill-neutral"}`;
+        badge.textContent = item.on ? "开启" : "关闭";
+        top.appendChild(badge);
+      }
       const desc = document.createElement("div");
       desc.className = "switch-desc";
       desc.textContent = item.desc;
@@ -344,7 +385,7 @@
   }
 
   async function addVaultEntry(event) {
-    event.preventDefault();
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
     const termInput = document.getElementById("vault-new-term");
     const catInput = document.getElementById("vault-new-cat");
     const fb = document.getElementById("vault-feedback");
@@ -459,7 +500,10 @@
   });
   document.getElementById("btn-run-sandbox").addEventListener("click", runSandboxTest);
   document.getElementById("btn-reload-vault").addEventListener("click", loadVault);
-  document.getElementById("vault-add-form").addEventListener("submit", addVaultEntry);
+  document.getElementById("btn-vault-add").addEventListener("click", addVaultEntry);
+  document.getElementById("vault-new-term").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") addVaultEntry(e);
+  });
   document.getElementById("vault-search").addEventListener("input", loadVault);
   document.getElementById("vault-filter-cat").addEventListener("change", loadVault);
   document.getElementById("vault-filter-source").addEventListener("change", loadVault);

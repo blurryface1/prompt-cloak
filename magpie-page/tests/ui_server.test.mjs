@@ -57,6 +57,17 @@ async function withTestServer(fn) {
     port: 0,
     staticRulesPath: rulesPath,
     magpieConfigDir: magpieDir,
+    setPrivacyEnabled: async (enabled) => {
+      const settingsPath = path.join(magpieDir, "settings.json");
+      const current = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      const kinds = { ...(current.redactKinds || {}), "plugin:prompt-cloak-privacy:sensitive": enabled };
+      if (enabled) {
+        current.redact = true;
+        current.redactPersonal = true;
+      }
+      current.redactKinds = kinds;
+      fs.writeFileSync(settingsPath, JSON.stringify(current), "utf8");
+    },
     cliEnv: {
       PROMPT_SHIELD_CONFIG: path.join(tmpDir, "none.json"),
       PROMPT_SHIELD_VAULT_PATH: vaultPath,
@@ -87,10 +98,18 @@ test("security headers, meta token injection, and Host/Origin/Token enforcement"
     const htmlRes = await rawHttpRequest(handle.port, "/");
     assert.equal(htmlRes.status, 200);
     const csp = String(htmlRes.headers["content-security-policy"] || "");
-    assert.match(csp, /frame-ancestors \* wails:/);
+    assert.doesNotMatch(csp, /frame-ancestors/i);
+    assert.ok(csp.includes(`http://127.0.0.1:${handle.port}`));
     assert.match(csp, /script-src 'self'/);
     assert.ok(htmlRes.text.includes(`<meta name="shield-ui-token" content="${handle.uiToken}">`));
     assert.doesNotMatch(htmlRes.text, /<script(?![^>]*\bsrc=)/i);
+
+    const optRes = await rawHttpRequest(handle.port, "/api/status", {
+      method: "OPTIONS",
+      headers: { Origin: "null" },
+    });
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers["access-control-allow-origin"], "null");
 
     const noToken = await rawHttpRequest(handle.port, "/api/status");
     assert.equal(noToken.status, 403);
@@ -172,8 +191,37 @@ test("status reports live provider options and probes both Windows and Mac endpo
     assert.equal(data.provider_options.source, "magpie_live");
     assert.equal(data.provider_options.fallback_mac_llm, true);
     assert.equal(data.privacy_rules_status.ready, true);
+    assert.equal(data.privacy_rules_status.category_on, true);
     assert.equal(typeof data.backend.windows.latency_ms, "number");
     assert.equal(typeof data.backend.mac_fallback.latency_ms, "number");
+
+    // Bidirectional privacy toggle pauses only prompt-cloak-privacy without disabling global redact
+    const offRes = await rawHttpRequest(handle.port, "/api/privacy-toggle", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Shield-UI-Token": handle.uiToken,
+      },
+      body: JSON.stringify({ enabled: false }),
+    });
+    assert.equal(offRes.status, 200);
+    const offData = JSON.parse(offRes.text);
+    assert.equal(offData.privacy_rules_status.ready, false);
+    assert.equal(offData.privacy_rules_status.category_on, false);
+    assert.equal(offData.privacy_rules_status.redact_on, true);
+
+    const onRes = await rawHttpRequest(handle.port, "/api/privacy-toggle", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Shield-UI-Token": handle.uiToken,
+      },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(onRes.status, 200);
+    const onData = JSON.parse(onRes.text);
+    assert.equal(onData.privacy_rules_status.ready, true);
+    assert.equal(onData.privacy_rules_status.category_on, true);
   });
 });
 
